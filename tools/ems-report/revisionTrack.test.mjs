@@ -133,8 +133,10 @@ test('今天查過的不算到期（一次性工具不必為它登入）', () =>
 test('雲端版只有狀態與摘要，沒有本機檔名', () => {
   const cloud = toCloudRevision(makeEntry({ cloudItems: ['更正「姓名」'] }));
   assert.deepEqual(Object.keys(cloud).sort(), [
-    'backedUpAt', 'changeCount', 'comparedAt', 'items', 'lastCheckedAt', 'lastStatus', 'remark', 'state', 'version',
+    'backedUpAt', 'changeCount', 'comparedAt', 'items', 'lastCheckedAt', 'lastStatus', 'remark', 'reviewBatch', 'state',
+    'version',
   ]);
+  assert.equal(cloud.reviewBatch, null, '還沒列進任何一批');
   assert.equal(JSON.stringify(cloud).includes('.pdf'), false);
 });
 

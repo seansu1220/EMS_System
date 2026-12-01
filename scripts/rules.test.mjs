@@ -697,14 +697,15 @@ await check(
   '本機監看可認領匯出請求',
   assertSucceeds(updateDoc(revisionReportDoc(member), {
     status: 'running', handledRequestAt: reportRequestAt, handledByName: '程式帳號', startedAt: serverTimestamp(),
-    finishedAt: null, fileName: null, openCount: null, closedCount: null, changedCount: null, errorMessage: null,
+    finishedAt: null, fileName: null, openCount: null, closedCount: null, changedCount: null,
+    carriedCount: null, addedCount: null, errorMessage: null,
   })),
 );
 await check(
   '本機監看可寫回匯出結果（檔名與件數）',
   assertSucceeds(updateDoc(revisionReportDoc(member), {
     status: 'done', finishedAt: serverTimestamp(), fileName: '解鎖修改紀錄_2026-10-05至2026-10-20.xlsx',
-    openCount: 1, closedCount: 2, changedCount: 1, errorMessage: null,
+    openCount: 1, closedCount: 2, changedCount: 1, carriedCount: 1, addedCount: 2, errorMessage: null,
   })),
 );
 await check(

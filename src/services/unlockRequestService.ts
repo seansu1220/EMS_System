@@ -66,6 +66,7 @@ function mapRevision(value: unknown): UnlockRequestRevision | null {
     comparedAt: toIso(raw.comparedAt) || null,
     changeCount: typeof raw.changeCount === 'number' ? raw.changeCount : null,
     items: Array.isArray(raw.items) ? raw.items.filter((item): item is string => typeof item === 'string') : [],
+    reviewBatch: typeof raw.reviewBatch === 'string' && raw.reviewBatch ? raw.reviewBatch : null,
   };
 }
 

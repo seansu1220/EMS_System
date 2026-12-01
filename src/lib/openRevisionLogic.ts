@@ -5,19 +5,19 @@
  *   第一階段：先篩出解鎖後還沒結案的，匯出 Excel（這裡；資料全在雲端工單上、不含病患資料，網頁直接下載）
  *   第二階段：依修改內容決定哪些要附佐證資料（含完整前後內容，只在救護科電腦產出）
  *
- * 篩選口徑與救護科電腦的 `tools/ems-report/revisionMonthly.mjs` 一致：
- * 依解鎖時間（本機時區）判斷期間、起訖日都含；追蹤狀態 waiting／expired／gaveUp 算未結案；
+ * 篩選口徑與救護科電腦的 `tools/ems-report/revisionBatch.mjs` 一致：
+ * 依解鎖時間（本機時區）判斷；追蹤狀態 waiting／expired／gaveUp 算未結案；
  * superseded（結案前又解鎖一次的舊版）不列，以最後一次解鎖為準。
+ * v1.42 起（使用者 2026-12-02：上個月沒結案的，下個月還是要考慮）**迄日以前解鎖、還沒結案的全部列**，
+ * 起日以前解鎖的在備註寫明是更早留下的（跟第二階段的批次一樣：沒結案的會一直跟到結案為止）。
  * ⚠️ 不經網頁的本機手動解鎖沒有工單，這份清單看不到（救護科電腦的第二階段摘要才算得到）。
  */
 import type { UnlockRequest, UnlockRevisionState } from '../types/unlockRequest';
 import type { DateRange, OpenRevisionCase } from '../types/revisionCheck';
 import { toDateKey } from './revisionCheckLogic';
 
-/** Excel 的欄位（順序即輸出順序；與救護科電腦舊版「未結案」分頁相同，習慣不用改）。 */
-export const OPEN_REVISION_COLUMNS: readonly string[] = [
-  '編號', 'TEMSIS', '案件日期', '出勤車輛', '分隊', '解鎖時間', '最近確認時間', '最近看到的救護狀態', '申請人', '申請事由', '備註',
-];
+/** Excel 的欄位（順序即輸出順序；v1.42 起照使用者 2026-12-02 給的格式，只留這六欄）。 */
+export const OPEN_REVISION_COLUMNS: readonly string[] = ['編號', 'TEMSIS', '分隊', '解鎖時間', '申請事由', '備註'];
 
 /** 算未結案的追蹤狀態。 */
 const OPEN_STATES: readonly OpenRevisionCase['state'][] = ['waiting', 'expired', 'gaveUp'];
@@ -36,10 +36,10 @@ function isoToDateKey(iso: string): string | null {
 }
 
 /**
- * 挑出期間內解鎖、還沒結案的工單，依解鎖時間由早到晚排。
+ * 挑出迄日（含）以前解鎖、還沒結案的工單，依解鎖時間由早到晚排；起日以前解鎖的標成更早留下的。
  *
  * @param requests 解鎖工單（管理員看得到全部）
- * @param range 期間（依解鎖時間，起訖日都含）
+ * @param range 這一批的期間（依解鎖時間，起訖日都含）
  */
 export function selectOpenRevisionCases(requests: readonly UnlockRequest[], range: DateRange): OpenRevisionCase[] {
   const cases: OpenRevisionCase[] = [];
@@ -47,18 +47,15 @@ export function selectOpenRevisionCases(requests: readonly UnlockRequest[], rang
     const { revision } = request;
     if (!revision || !isOpenState(revision.state)) continue;
     const day = isoToDateKey(revision.backedUpAt);
-    if (!day || day < range.start || day > range.end) continue;
+    if (!day || day > range.end) continue;
     cases.push({
       temsis: request.temsis,
-      caseDate: request.result?.caseDate ?? '',
-      vehicle: request.result?.vehicle ?? '',
       squad: request.result?.squad ?? '',
       unlockedAt: revision.backedUpAt,
       lastCheckedAt: revision.lastCheckedAt ?? '',
-      lastStatus: revision.lastStatus ?? '',
-      requestedByName: request.requestedByName,
       reason: request.reason,
       state: revision.state,
+      carriedOver: day < range.start,
     });
   }
   return cases.sort((left, right) => Date.parse(left.unlockedAt) - Date.parse(right.unlockedAt));
@@ -72,11 +69,21 @@ export function formatDateTime(iso: string): string {
   return `${toDateKey(date)} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
-/** 備註欄（與救護科電腦的說法一致）。 */
+/** 備註欄（狀態的說法與救護科電腦一致）；更早留下的先寫明，幾句之間用「；」隔開。 */
 export function openRevisionNote(item: OpenRevisionCase): string {
-  if (item.state === 'expired') return '解鎖太久沒結案，已停止追蹤';
-  if (item.state === 'gaveUp') return '比對一直失敗，請到系統核對';
-  return item.lastCheckedAt ? '' : '還沒確認過結案狀態';
+  const notes = [item.carriedOver ? '更早解鎖，到現在還沒結案' : ''];
+  if (item.state === 'expired') notes.push('解鎖太久沒結案，已停止追蹤');
+  else if (item.state === 'gaveUp') notes.push('比對一直失敗，請到系統核對');
+  else if (!item.lastCheckedAt) notes.push('還沒確認過結案狀態');
+  return notes.filter(Boolean).join('；');
+}
+
+/** Excel 第 1 列的大標：有更早留下的就分開寫件數。 */
+export function openRevisionTitle(cases: readonly OpenRevisionCase[], range: DateRange): string {
+  const carried = cases.filter((item) => item.carriedOver).length;
+  const period = `${range.start} ~ ${range.end}`;
+  if (carried === 0) return `解鎖後未結案（${period}，依解鎖時間；共 ${cases.length} 件）`;
+  return `解鎖後未結案（${period} 解鎖 ${cases.length - carried} 件，加上更早解鎖、到現在還沒結案 ${carried} 件；共 ${cases.length} 件）`;
 }
 
 /** 編號：補零到至少 2 位，件數破百補到 3 位（與救護科電腦的編號同一套）。 */
@@ -87,9 +94,7 @@ function caseNumber(index: number, total: number): string {
 /** Excel 的資料列（不含欄名），欄位順序同 `OPEN_REVISION_COLUMNS`。 */
 export function buildOpenRevisionRows(cases: readonly OpenRevisionCase[]): string[][] {
   return cases.map((item, index) => [
-    caseNumber(index, cases.length), item.temsis, item.caseDate, item.vehicle, item.squad,
-    formatDateTime(item.unlockedAt), formatDateTime(item.lastCheckedAt), item.lastStatus,
-    item.requestedByName, item.reason, openRevisionNote(item),
+    caseNumber(index, cases.length), item.temsis, item.squad, formatDateTime(item.unlockedAt), item.reason, openRevisionNote(item),
   ]);
 }
 

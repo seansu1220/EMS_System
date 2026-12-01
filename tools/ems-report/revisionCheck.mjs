@@ -263,8 +263,12 @@ function failurePatch(entry, error) {
   };
 }
 
-/** 把狀態有變的幾件寫回雲端工單（沒有雲端連線就留到下一次）。 */
-async function syncCloud(queue) {
+/**
+ * 把狀態有變的幾件寫回雲端工單（沒有雲端連線就留到下一次）。
+ * v1.61.0 起匯出解鎖修改紀錄後也呼叫（列進哪一批要寫上雲端，網頁才看得到審到哪裡）。
+ * @param {import('./unlockQueue.mjs').QueueSession|null} queue
+ */
+export async function syncCloud(queue) {
   const tracker = await loadTracker(TRACKER_FILE);
   const pending = tracker.entries.filter((entry) => entry.requestId && !entry.cloudSynced);
   if (pending.length === 0) return;

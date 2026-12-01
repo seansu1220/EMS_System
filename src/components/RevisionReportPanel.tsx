@@ -1,16 +1,18 @@
 /**
  * 「比對與匯出」分頁的「匯出解鎖修改紀錄」面板（v1.38 起，**只有管理員看得到**，使用者 2026-11-03 指定）。
  * v1.41 起是確認同仁修改內容的**第二階段**（使用者 2026-12-01 指定）：未結案清單改由上方第一階段在網頁直接下載，
- * 這份只列已結案的，使用者依修改內容在「佐證審核」分頁決定哪些要附佐證資料；同一期間重新匯出時已填的會保留。
+ * 這份只列已結案的，使用者依修改內容決定哪些要附佐證資料；同一批重新匯出時已填的會保留。
+ * v1.42 起（使用者 2026-12-02）：審核欄接在「已結案-修改內容」分頁最後兩欄；改成**審核批次**——
+ * 列過的下一批不會再出現，之前沒結案、後來才結案的補列進下一批；面板顯示各批列了幾件、還有幾件沒列。
  *
  * 選期間（預設上個月，可調到日）按「匯出」→ 救護科電腦的監看程式下一輪就在**那台電腦上**產出 Excel：
  * 已結案每一件的修改內容（原內容 → 修改後）、申請事由與佐證審核欄。
  * 報表含病患資料，**只存在救護科電腦、不上雲**（使用者選定只做電腦端完整版），所以網頁沒有下載，
- * 只顯示檔名與件數。v1.39 起每個期間一個資料夾：總表＋「未結案」「已結案」原表資料夾，
+ * 只顯示檔名與件數。v1.39 起每個期間一個資料夾：總表＋「已結案」原表資料夾，
  * 總表的編號點下去就開那一件的原表（使用者 2026-11-03：要分資料夾，看總表時才好對照原表）。
- * 階段判斷與期間計算在 `lib/revisionCheckLogic`，這裡只負責顯示與按鈕。
+ * 階段判斷與期間計算在 `lib/revisionCheckLogic`，審到哪裡在 `lib/reviewProgressLogic`，這裡只負責顯示與按鈕。
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { requestRevisionReport, subscribeRevisionReport } from '../services/revisionCheckService';
 import {
   controlPhase,
@@ -19,9 +21,11 @@ import {
   previousMonthRange,
   validateDateRange,
 } from '../lib/revisionCheckLogic';
+import { describeReviewProgress, summarizeReviewProgress } from '../lib/reviewProgressLogic';
 import { UNLOCK_WATCH_POLL_SECONDS } from '../config/constants';
 import type { AppUser } from '../types/user';
 import type { DateRange, RevisionReportControl } from '../types/revisionCheck';
+import type { UnlockRequest } from '../types/unlockRequest';
 import { Button, Card, ErrorBanner, INPUT_CLASS } from './ui';
 
 /** 報表在救護科電腦上的位置（給人找檔案用；底下每個期間一個資料夾）。 */
@@ -39,12 +43,16 @@ function describeReport(control: RevisionReportControl | null): string {
   if (phase === 'running') return `產出中：${period}（${formatMoment(control.startedAt)} 開始）…`;
   if (phase === 'failed') return `${period} 沒有產出：${control.errorMessage || '原因請看救護科電腦的監看視窗'}`;
   const openCount = control.openCount ?? 0;
+  const carried = control.carriedCount ?? 0;
+  const added = control.addedCount;
   return `${formatMoment(control.finishedAt)} 已在救護科電腦產出「${control.fileName}」：`
-    + `已結案 ${control.closedCount ?? 0} 件（有改動 ${control.changedCount ?? 0} 件）`
-    + (openCount > 0 ? `；另有未結案 ${openCount} 件不在這份，結案後再匯出一次就會列進來。` : '。');
+    + `已結案 ${control.closedCount ?? 0} 件（有改動 ${control.changedCount ?? 0} 件`
+    + (carried > 0 ? `；其中更早解鎖補列 ${carried} 件` : '')
+    + (added !== null ? `；這次新列進 ${added} 件` : '') + '）'
+    + (openCount > 0 ? `；另有未結案 ${openCount} 件不在這份，結案後會列進下一批。` : '。');
 }
 
-export function RevisionReportPanel({ user }: { user: AppUser }) {
+export function RevisionReportPanel({ user, requests }: { user: AppUser; requests: UnlockRequest[] | null }) {
   const [control, setControl] = useState<RevisionReportControl | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [range, setRange] = useState<DateRange>(() => previousMonthRange(new Date()));
@@ -82,16 +90,19 @@ export function RevisionReportPanel({ user }: { user: AppUser }) {
   }
 
   const phase = controlPhase(control);
+  const progress = useMemo(() => (requests ? summarizeReviewProgress(requests) : null), [requests]);
 
   return (
     <Card className="space-y-3">
       <div>
         <h2 className="text-base font-semibold text-slate-800">第二階段：匯出已結案修改內容（決定要不要附佐證）</h2>
         <p className="mt-1 text-xs text-slate-500">
-          依解鎖時間挑出期間內已結案的案件，在救護科電腦產出 Excel：「佐證審核」分頁一件一列，看申請事由與修改的欄位，
-          用「需附佐證資料」欄的下拉選「需附／不需附」，可篩選出要通知的；完整的原內容 → 修改後在「已結案-修改內容」分頁，
-          點「編號」就開那一件的解鎖前／結案後原表。同一期間重新匯出（例如未結案的後來結案了），已填的審核結果會保留，
-          匯出前請先在 Excel 存檔並關掉。檔案含病患資料，只會產生在救護科電腦的 {REPORT_FOLDER}，網頁不提供下載。
+          依解鎖時間挑出這一批的已結案案件，在救護科電腦產出 Excel：「已結案-修改內容」分頁看每一件的原內容 → 修改後，
+          最後兩欄「需附佐證資料」用下拉選「需附／不需附」、需要時寫「審核備註」；點「編號」就開那一件的解鎖前／結案後原表。
+          <strong className="font-semibold text-slate-600">每一件只會列進一批</strong>：
+          列過的，之後匯出別批不會再出現；更早解鎖、上一批時還沒結案的，結案後會補列進這一批。
+          同一批（同樣的起訖日）重新匯出時，已填的審核結果會保留、後來才結案的補進來，匯出前請先在 Excel 存檔並關掉。
+          檔案含病患資料，只會產生在救護科電腦的 {REPORT_FOLDER}，網頁不提供下載。
         </p>
       </div>
 
@@ -123,6 +134,11 @@ export function RevisionReportPanel({ user }: { user: AppUser }) {
 
       <p className={`text-sm ${phase === 'failed' ? 'text-red-600' : 'text-slate-700'}`}>
         {loaded ? describeReport(control) : '讀取中…'}
+      </p>
+      <p className="text-sm text-slate-700">
+        <span className="font-semibold">審到哪裡：</span>
+        {progress ? describeReviewProgress(progress) : '讀取中…'}
+        <span className="text-xs text-slate-500">（依網頁工單；不經網頁的本機手動解鎖不算在內）</span>
       </p>
       <ErrorBanner message={error} />
     </Card>

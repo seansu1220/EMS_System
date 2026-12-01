@@ -9,7 +9,8 @@
  *
  * 管理員多一個「比對與匯出」分頁（v1.38，使用者 2026-11-03 指定，版面才不會太長）：
  * 立即比對，以及確認同仁修改內容的兩階段（v1.41，使用者 2026-12-01 指定）——第一階段在網頁直接下載
- * 未結案清單、第二階段由救護科電腦產出已結案的修改內容與佐證審核欄。網址 `#revision` 直接開該分頁；
+ * 未結案清單、第二階段由救護科電腦產出已結案的修改內容與佐證審核欄（v1.42 起按審核批次，列過的不重複，
+ * 面板顯示審到哪裡）。網址 `#revision` 直接開該分頁；
  * 非管理員一律只看到解鎖工單。
  */
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
@@ -323,7 +324,7 @@ export function UnlockPage() {
         <div hidden={shown !== 'revision'} className="space-y-6">
           <RevisionCheckPanel user={user} />
           <OpenRevisionPanel requests={requests} />
-          <RevisionReportPanel user={user} />
+          <RevisionReportPanel user={user} requests={requests} />
         </div>
       )}
 

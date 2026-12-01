@@ -11,6 +11,7 @@ import {
   buildOpenRevisionRows,
   openRevisionColumnWidths,
   openRevisionFileName,
+  openRevisionTitle,
 } from '../lib/openRevisionLogic';
 
 /** 分頁名稱。 */
@@ -26,7 +27,7 @@ export async function downloadOpenRevisionWorkbook(cases: readonly OpenRevisionC
     const XLSX = await import('xlsx');
     const rows = buildOpenRevisionRows(cases);
     const lastColumn = OPEN_REVISION_COLUMNS.length - 1;
-    const title = `解鎖後未結案（${range.start} ~ ${range.end}，依解鎖時間；共 ${cases.length} 件）`;
+    const title = openRevisionTitle(cases, range);
     // TEMSIS 一律當文字寫入（aoa_to_sheet 對字串不會轉數字），22 碼才不會被 Excel 變成科學記號。
     const sheet = XLSX.utils.aoa_to_sheet([[title], [...OPEN_REVISION_COLUMNS], ...rows]);
     sheet['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: lastColumn } }];

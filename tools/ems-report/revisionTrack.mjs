@@ -46,6 +46,8 @@ import { padRange } from './dateRange.mjs';
  * @property {string|null} lastError 最近一次失敗的原因
  * @property {number} [diffRuleVersion] 比對時用的是第幾版判斷規則（v1.57.2 起才記；沒有＝第 1 版）
  * @property {number} [refreshFailedVersion] 用這一版規則重新比對失敗過（本機 PDF 不見或壞掉）；同一版不再重試
+ * @property {string|null} [reviewBatch] 第一次列進哪一批第二階段報表（`{起日}至{迄日}`，v1.61.0）；還沒列過沒有這欄
+ * @property {string|null} [reviewListedAt] 第一次列進那一批的時間（ISO）
  */
 
 /**
@@ -362,9 +364,11 @@ export function describeCutoff(trackFrom) {
  * `lastStatus`（最近一次看到的救護狀態）也寫上去：還沒結案時網頁才顯示得出「案件未結案」
  * （使用者 2026-11-03 要求）。
  *
+ * `reviewBatch`（v1.61.0）：列進哪一批第二階段報表，網頁靠它顯示「審到哪裡」（批次名稱只含日期）。
+ *
  * @returns {{version: number, remark: string, state: RevisionState, backedUpAt: string,
  *   lastCheckedAt: string|null, lastStatus: string|null, comparedAt: string|null,
- *   changeCount: number|null, items: string[]}}
+ *   changeCount: number|null, items: string[], reviewBatch: string|null}}
  */
 export function toCloudRevision(entry) {
   return {
@@ -377,6 +381,7 @@ export function toCloudRevision(entry) {
     comparedAt: entry.comparedAt,
     changeCount: entry.changeCount,
     items: entry.cloudItems,
+    reviewBatch: entry.reviewBatch ?? null,
   };
 }
 

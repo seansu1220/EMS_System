@@ -4,6 +4,45 @@
 
 ---
 
+## 2026-12-02　網頁 v1.42.0／小工具 v1.61.0 確認同仁修改內容改成審核批次（不重複）、審核欄移到修改內容分頁、第一階段改格式
+
+### 問題描述
+使用者看過 v1.41.0／v1.60.0 的兩階段後提出三點：
+1. 第二階段比較想要的是「已結案-修改內容」（詳細修改內容）那一頁，在後面直接填要不要附佐證資料，不要另開一頁。
+2. 第一階段的 Excel 要改格式（使用者放了一份範本在根目錄：只留編號、TEMSIS、分隊、解鎖時間、申請事由、備註六欄）。
+3. 不知道「到底輸出到哪裡了」：每月初篩一次，這次篩過的下一次不要再重複（避免重複要求分隊提供佐證資料）；
+   但 11 月還沒結案的，下一次（1 月做 12 月資料時）也要列入考慮。
+
+### 根本原因
+- 第二階段只依「期間內的解鎖時間」挑案件，沒有記錄哪幾件已經審過：
+  11 月解鎖、12 月才結案的，匯出 12 月時解鎖時間不在期間內，會永遠漏掉；要撈回來只能重匯 11 月，
+  而重匯時又分不出哪些是上次審過的，也看不出整體審到哪裡。
+- 第一階段同樣只列期間內解鎖的，上個月沒結案、到現在還沒結案的，換了期間就看不到，催不到。
+- 佐證審核是另一頁，看修改內容與填審核要來回切換。
+
+### 修改的檔案與內容
+- 審核批次（救護科電腦）
+  - `tools/ems-report/revisionBatch.mjs`（新增）：批次名稱 `{起日}至{迄日}`；某一批要列的已結案＝解鎖日 ≤ 迄日、還沒列進別批（或就是這一批）；
+    起日以前解鎖的算「之前留下的」；記批次只記還沒記過的（第一次列進哪一批就算哪一批），線上工單標成要補寫雲端；各批件數。
+  - `tools/ems-report/revisionTrack.mjs`：追蹤清單多 `reviewBatch`、`reviewListedAt`；`toCloudRevision` 多寫 `reviewBatch`（只有日期）。
+  - `tools/ems-report/revisionCheck.mjs`：`syncCloud` 改成匯出共用（匯出後把批次寫上雲端工單）。
+  - `tools/ems-report/revisionMonthly.mjs`：改用批次挑案件；總表與原表資料夾都寫好之後才記批次（Excel 開著寫不進去就不記），再同步雲端；
+    「需附佐證資料」「審核備註」接在「已結案-修改內容」最後兩欄（同一件與案件欄一起合併成一格、每件一個下拉選單、選「需附」塗淡紅、凍結前兩欄），
+    修改內容分頁多「分隊」「解鎖時間」「申請事由」；拿掉「佐證審核」分頁；摘要多「這次新列進來」「審核進度」（Excel 公式即時算）「各批紀錄」；
+    重新匯出時新舊兩種分頁都讀得回已填的審核結果（合併格讀第一格）；回寫網頁多 `carriedCount`、`addedCount`。
+  - `tools/ems-report/unlockQueue.mjs`：匯出結果回寫多兩個件數。`tools/ems-report/config.mjs`：`review.sheetName` 改成修改內容分頁、新增 `legacySheetNames`。
+  - `tools/ems-report/index.mjs`：指令說明。
+  - 測試：新增 `revisionBatch.test.mjs`（含 11 月→12 月整段情境）；改寫 `revisionMonthly.test.mjs`；`revisionTrack.test.mjs` 雲端欄位多一欄。全部 642 項通過。
+- 網頁
+  - `src/lib/openRevisionLogic.ts`、`src/services/openRevisionExport.ts`、`src/components/OpenRevisionPanel.tsx`：第一階段 Excel 只留六欄；
+    改列迄日以前解鎖、還沒結案的全部，更早解鎖的備註寫「更早解鎖，到現在還沒結案」，大標分開寫件數，面板寫「其中更早解鎖的 N 件」。
+  - `src/lib/reviewProgressLogic.ts`（新增，純函式）：依工單 `revision.reviewBatch` 算各批件數、已結案還沒列、未結案。
+  - `src/components/RevisionReportPanel.tsx`：說明改成「每一件只會列進一批」；完成訊息多「更早解鎖補列」「這次新列進」；新增「審到哪裡」一行。`src/pages/UnlockPage.tsx` 把工單傳進去。
+  - `src/types/revisionCheck.ts`（`OpenRevisionCase` 精簡＋`carriedOver`、`ReviewProgress`、匯出結果兩個件數）、`src/types/unlockRequest.ts`（`reviewBatch`）、
+    `src/services/unlockRequestService.ts`、`src/services/revisionCheckService.ts`：對應欄位。
+- Firestore 安全規則：`unlockControl/revisionReport` 監看回寫白名單加 `carriedCount`、`addedCount`；`scripts/rules.test.mjs` 同步，157 項通過。
+- 規格書：`docs/SPEC.md` v1.42.0（2.8 審核批次表、第一階段欄位與口徑、第二階段分頁、審到哪裡；3 資料模型；4 安全規則）；`docs/TOOLS_SPEC.md` v1.61.0（2.14）。
+
 ## 2026-12-01　網頁 v1.41.0／小工具 v1.60.0 確認同仁修改救護紀錄表改成兩階段
 
 ### 問題描述

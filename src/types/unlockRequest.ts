@@ -92,6 +92,11 @@ export interface UnlockRequestRevision {
   changeCount: number | null;
   /** 改了哪些地方（不含病患資料）。 */
   items: string[];
+  /**
+   * 列進哪一批第二階段報表（`{起日}至{迄日}`，v1.42，本機工具 v1.61.0）；還沒列過為 null。
+   * 列過的下一批不會再出現（使用者 2026-12-02 指定：避免重複要求分隊附佐證）。
+   */
+  reviewBatch: string | null;
 }
 
 /** 解鎖工單。 */
