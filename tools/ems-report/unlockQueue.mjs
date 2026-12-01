@@ -591,7 +591,6 @@ export function markRevisionReportRunning(session, requestedAt) {
     openCount: null,
     closedCount: null,
     changedCount: null,
-    carriedCount: null,
     addedCount: null,
     errorMessage: null,
   }, '匯出修改紀錄');
@@ -600,11 +599,11 @@ export function markRevisionReportRunning(session, requestedAt) {
 /**
  * 「匯出修改紀錄」做完：只寫檔名（只含期間）與件數，**不寫任何病患資料**；
  * 失敗時寫一句固定說法（呼叫端決定，錯誤原文不上雲）。
- * v1.61.0 起多寫 `carriedCount`（之前留下補列幾件）、`addedCount`（這次新列進這一批幾件）。
+ * v1.61.0 起多寫 `addedCount`（這次新列進這一批幾件）。
  *
  * @param {QueueSession} session
  * @param {{ok: boolean, fileName?: string, openCount?: number, closedCount?: number,
- *   changedCount?: number, carriedCount?: number, addedCount?: number, errorMessage: string|null}} result
+ *   changedCount?: number, addedCount?: number, errorMessage: string|null}} result
  * @returns {Promise<boolean>}
  */
 export function saveRevisionReportResult(session, result) {
@@ -615,20 +614,20 @@ export function saveRevisionReportResult(session, result) {
     openCount: result.openCount ?? null,
     closedCount: result.closedCount ?? null,
     changedCount: result.changedCount ?? null,
-    carriedCount: result.carriedCount ?? null,
     addedCount: result.addedCount ?? null,
     errorMessage: result.errorMessage,
   }, '匯出修改紀錄');
 }
 
 /**
- * 補讀工單上的申請人與事由（解鎖修改紀錄用；追蹤清單沒有存事由）。
+ * 補讀工單上的申請人、事由與申請時間（解鎖修改紀錄用；追蹤清單沒有存事由，申請時間 v1.62.0 起才記）。
  *
  * 一張讀不到只略過那一張（報表上會寫「雲端讀不到這張工單」），不讓整份報表失敗。
  *
  * @param {QueueSession} session
  * @param {string[]} requestIds
- * @returns {Promise<Map<string, {reason: string, requestedByName: string}>>}
+ * @returns {Promise<Map<string, {reason: string, requestedByName: string, requestedAt: string}>>}
+ *   `requestedAt` 是 ISO；讀不到為空字串
  */
 export async function fetchRequestDetails(session, requestIds) {
   const details = new Map();
@@ -640,6 +639,7 @@ export async function fetchRequestDetails(session, requestIds) {
       details.set(requestId, {
         reason: String(stored.reason ?? '') || '（沒填事由）',
         requestedByName: String(stored.requestedByName ?? ''),
+        requestedAt: toIso(stored.requestedAt),
       });
     } catch (error) {
       log.warn(`補讀工單事由失敗（unlockQueue.fetchRequestDetails）：${error.message}`);

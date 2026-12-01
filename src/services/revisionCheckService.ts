@@ -126,7 +126,6 @@ export function subscribeRevisionReport(
       openCount: toCount(stored.openCount),
       closedCount: toCount(stored.closedCount),
       changedCount: toCount(stored.changedCount),
-      carriedCount: toCount(stored.carriedCount),
       addedCount: toCount(stored.addedCount),
       errorMessage: stored.errorMessage ?? '',
     }),

@@ -4,6 +4,36 @@
 
 ---
 
+## 2026-12-02　網頁 v1.43.0／小工具 v1.62.0 兩階段的期間改依申請時間，晚結案的留在原本那批
+
+### 問題描述
+使用者看過 v1.42.0／v1.61.0 後補充：
+1. 11 月解鎖的，等他們結案後，還是要列在 11 月內（不要補列到 12 月那批）。
+2. 選的期間改成「使用者申請解鎖的時間點」，比較好分別。
+
+### 根本原因
+v1.61.0 的批次依解鎖時間，並把上一批沒結案、後來才結案的補列進下一批：同一個月的案件會散在兩批裡，
+而且解鎖時間是救護科電腦實際處理的時間（監看沒開時會比申請晚），跟使用者心裡「哪個月申請的」對不上。
+另外本機追蹤清單沒有存申請時間，無法依申請時間分。
+
+### 修改的檔案與內容
+- 救護科電腦（小工具 v1.62.0）
+  - `tools/ems-report/revisionBatch.mjs`：某一批＝申請日在起訖日之間（含）、還沒列進別批（或就是這一批）的已結案；拿掉 `isCarriedOver`；
+    新增 `applicationTime`（申請時間，本機手動解鎖用解鎖時間）、`requestIdsMissingTime`、`withRequestTimes`、`fillRequestTimes`。
+  - `tools/ems-report/revisionMonthly.mjs`：匯出前先把追蹤清單還沒記的申請時間從雲端補讀並記下（`ensureRequestTimes`）；
+    修改內容分頁加「申請時間」欄；摘要改成依申請時間、還沒結案的寫「結案後再匯出這一批就會補進來」；回寫網頁拿掉 `carriedCount`。
+  - `tools/ems-report/unlockQueue.mjs`：`fetchRequestDetails` 多回傳 `requestedAt`；匯出結果不再寫 `carriedCount`。
+  - `tools/ems-report/revisionTrack.mjs`：追蹤清單欄位說明多 `requestedAt`。解鎖流程本身沒有改。
+  - 測試：`revisionBatch.test.mjs` 改寫（申請時間邊界、看申請不看解鎖、手動解鎖、補申請時間、11 月晚結案的再匯出 11 月補進來、期間重疊不重複）；
+    `revisionMonthly.test.mjs` 跟著改。全部 644 項通過。
+- 網頁
+  - `src/lib/openRevisionLogic.ts`、`src/components/OpenRevisionPanel.tsx`：第一階段依工單申請時間、只列這段期間申請的；Excel 加「申請時間」欄（共七欄）。
+  - `src/lib/reviewProgressLogic.ts`：「審到哪裡」改成一批一行（已列、後來才結案還沒補進來、還沒結案），再加還沒匯出過的期間。
+  - `src/components/RevisionReportPanel.tsx`：說明與完成訊息改成依申請時間；審到哪裡改成清單顯示。
+  - `src/types/revisionCheck.ts`、`src/services/revisionCheckService.ts`：對應欄位（`OpenRevisionCase` 多 `requestedAt`、拿掉 `carriedOver`；`ReviewProgress` 改成逐批；拿掉 `carriedCount`）。
+- Firestore 安全規則：回寫白名單拿掉 `carriedCount`；`scripts/rules.test.mjs` 同步，157 項通過。
+- 規格書：`docs/SPEC.md` v1.43.0（2.8 審核批次表、第一階段口徑與欄位、第二階段、審到哪裡；3；4）；`docs/TOOLS_SPEC.md` v1.62.0（2.14）。
+
 ## 2026-12-02　網頁 v1.42.0／小工具 v1.61.0 確認同仁修改內容改成審核批次（不重複）、審核欄移到修改內容分頁、第一階段改格式
 
 ### 問題描述

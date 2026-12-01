@@ -46,6 +46,7 @@ import { padRange } from './dateRange.mjs';
  * @property {string|null} lastError 最近一次失敗的原因
  * @property {number} [diffRuleVersion] 比對時用的是第幾版判斷規則（v1.57.2 起才記；沒有＝第 1 版）
  * @property {number} [refreshFailedVersion] 用這一版規則重新比對失敗過（本機 PDF 不見或壞掉）；同一版不再重試
+ * @property {string} [requestedAt] 線上工單的申請時間（ISO，v1.62.0）：匯出解鎖修改紀錄時從雲端補讀記下，批次依它分；本機手動解鎖沒有
  * @property {string|null} [reviewBatch] 第一次列進哪一批第二階段報表（`{起日}至{迄日}`，v1.61.0）；還沒列過沒有這欄
  * @property {string|null} [reviewListedAt] 第一次列進那一批的時間（ISO）
  */

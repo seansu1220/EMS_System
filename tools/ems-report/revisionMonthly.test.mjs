@@ -45,6 +45,7 @@ function entry(overrides = {}) {
     remark: '救護紀錄表內容-v1',
     backupFile: 'before.pdf',
     unlockedAt: '2026-10-12T02:00:00.000Z',
+    requestedAt: '2026-10-12T01:58:00.000Z',
     requestId: 'req-1',
     caseDate: '2026-10-12',
     vehicle: '大湳91',
@@ -119,13 +120,13 @@ test('每一件已結案在修改內容分頁至少一列：沒改動、讀不�
   for (const row of rows) assert.equal(row.length, CHANGE_COLUMNS.length);
   assert.equal(at(rows[1], '欄位'), '（解鎖後沒有改動任何內容）');
   assert.equal(at(rows[2], '欄位'), '（讀不到本機的紀錄表檔案，無法列出）');
-  assert.deepEqual([at(rows[0], '分隊'), at(rows[0], '解鎖時間')], ['大湳分隊', '2026-10-12 10:00']);
+  assert.deepEqual([at(rows[0], '分隊'), at(rows[0], '申請時間'), at(rows[0], '解鎖時間')], ['大湳分隊', '2026-10-12 09:58', '2026-10-12 10:00']);
   assert.deepEqual([at(rows[0], '需附佐證資料'), at(rows[0], '審核備註')], [null, null], '還沒填過就是空白');
 });
 
 test('修改內容分頁的欄位：案件欄 → 每一處修改 → 最後兩欄填審核結果', () => {
   assert.deepEqual(CHANGE_COLUMNS, [
-    '編號', 'TEMSIS', '案件日期', '出勤車輛', '分隊', '解鎖時間', '申請事由',
+    '編號', 'TEMSIS', '案件日期', '出勤車輛', '分隊', '申請時間', '解鎖時間', '申請事由',
     '項次', '欄位', '原內容', '修改後內容', '改了哪裡', '需附佐證資料', '審核備註',
   ]);
 });
@@ -150,25 +151,25 @@ test('第二階段只列已結案：分頁是摘要、已結案-修改內容；�
   }, null);
   assert.deepEqual(workbook.worksheets.map((sheet) => sheet.name), ['摘要', '已結案-修改內容']);
   const summary = workbook.getWorksheet('摘要');
-  const openLine = summary.getColumn(2).values.find((value) => String(value).startsWith('2 件（其中'));
-  assert.ok(openLine, '摘要要寫未結案件數');
+  const openLine = summary.getColumn(2).values.find((value) => String(value).startsWith('2 件：結案後再匯出這一批'));
+  assert.ok(openLine, '摘要要寫還沒結案的件數，結案後再匯出這一批就補進來');
   assert.match(String(openLine), /第一階段/, '指到網頁第一階段');
   const allText = workbook.worksheets.flatMap((sheet) => sheet.getSheetValues().flat()).map(String).join('|');
   assert.equal(allText.includes('OPEN1'), false, '未結案的 TEMSIS 不列在這份');
 });
 
-test('摘要：分得出這段期間解鎖的與之前留下的、這次新列進幾件、各批紀錄', () => {
+test('摘要：依申請時間、這次新列進幾件、各批紀錄', () => {
   const closed = [
-    { entry: entry({ temsis: 'OLD', unlockedAt: '2026-09-20T02:00:00.000Z' }), rows: [], error: null },
-    { entry: entry({ temsis: 'NEW' }), rows: [{ field: '血壓', before: '1', after: '2' }], error: null },
+    { entry: entry({ temsis: 'A' }), rows: [], error: null },
+    { entry: entry({ temsis: 'B' }), rows: [{ field: '血壓', before: '1', after: '2' }], error: null },
   ];
-  const open = [entry({ state: 'waiting', unlockedAt: '2026-09-25T02:00:00.000Z' }), entry({ state: 'waiting' })];
-  const rows = new Map(buildSummaryRows(OCTOBER, open, closed, {
+  const rows = new Map(buildSummaryRows(OCTOBER, [entry({ state: 'waiting' })], closed, {
     kept: 1, added: 1, batches: [{ name: '2026-09-01至2026-09-30', count: 5 }, { name: '2026-10-01至2026-10-31', count: 2 }],
   }));
-  assert.match(rows.get('已結案（這份列的）'), /^2 件：這段期間解鎖 1 件、2026-10-01 以前解鎖補列 1 件（有改動 1 件、沒有改動 1 件）$/);
+  assert.match(rows.get('這一批'), /^2026-10-01 ~ 2026-10-31 申請解鎖的（依申請時間/);
+  assert.equal(rows.get('已結案（這份列的）'), '2 件（有改動 1 件、沒有改動 1 件）');
   assert.equal(rows.get('這次新列進來'), '1 件（其餘 1 件之前匯出這一批時就列過了）');
-  assert.match(rows.get('未結案（這份不列）'), /^2 件（其中2026-10-01 以前解鎖 1 件）/);
+  assert.match(rows.get('還沒結案（這份不列）'), /^1 件：結案後再匯出這一批/);
   assert.equal(rows.get('各批紀錄'), '2026-09-01至2026-09-30：5 件\n2026-10-01至2026-10-31：2 件（這一批）');
   assert.match(rows.get('重新匯出'), /這次保留了 1 件$/);
 });
@@ -218,7 +219,7 @@ test('修改內容分頁：同一件改好幾處時，案件欄與審核欄上�
   }, null);
   const sheet = workbook.getWorksheet('已結案-修改內容');
   assert.equal(sheet.getCell('A3').isMerged, false);
-  const merged = ['編號', 'TEMSIS', '案件日期', '出勤車輛', '分隊', '解鎖時間', '申請事由', '需附佐證資料', '審核備註'];
+  const merged = ['編號', 'TEMSIS', '案件日期', '出勤車輛', '分隊', '申請時間', '解鎖時間', '申請事由', '需附佐證資料', '審核備註'];
   for (const column of merged.map(changeLetter)) {
     assert.equal(sheet.getCell(`${column}5`).master.address, `${column}4`);
     assert.equal(sheet.getCell(`${column}6`).master.address, `${column}4`);

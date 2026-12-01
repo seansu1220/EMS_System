@@ -9,10 +9,12 @@
  *   - 要填的「需附佐證資料」「審核備註」接在**「已結案-修改內容」分頁的最後兩欄**（看著詳細修改內容直接填），
  *     不再另開「佐證審核」分頁
  *   - 改成**審核批次**（見 `revisionBatch.mjs`）：每一件第一次列進哪一批就記在追蹤清單，
- *     之後匯出別批不會再出現（避免重複要求分隊附佐證）；之前還沒結案、後來才結案的補列進下一批
+ *     之後匯出別批不會再出現（避免重複要求分隊附佐證）
+ * v1.62.0 起（使用者 2026-12-02 補充）：期間依**使用者申請解鎖的時間**分；
+ *   這段期間申請、後來才結案的，**還是列在這一批**（同一批再匯出一次就補進來），不跑到下一批
  *
  * 報表兩個分頁：
- *   1. 摘要：這一批、已結案（本期／之前留下）、這次新列進來幾件、未結案件數（這份不列）、
+ *   1. 摘要：這一批、已結案、這次新列進來幾件、還沒結案幾件（這份不列）、
  *      怎麼審核、審核進度（Excel 公式即時算）、各批紀錄
  *   2. 已結案-修改內容：每一件改了哪裡（**原內容 → 修改後的內容**，一處一列；
  *      v1.59.0 起再加「改了哪裡」逐字差異），最後兩欄填審核結果；同一件的案件欄與審核欄上下合併成一格
@@ -20,7 +22,7 @@
  * 同一批重新匯出（例如未結案的後來結案了）時，先讀上次的總表，把已填的「需附佐證資料」「審核備註」
  * 依 TEMSIS＋解鎖時間對回新的一份，免得重新匯出就把審核結果蓋掉。上次的總表讀不到（壞掉）就不產出。
  *
- * 期間以**解鎖時間**（追蹤清單的 `unlockedAt`，本機時區）判斷。
+ * 期間以**申請時間**（雲端工單的 `requestedAt`，本機時區；本機手動解鎖用解鎖時間）判斷，起訖日都含。
  * 結案前又解鎖一次的（`superseded`）不列，以最後一次解鎖為準，免得同一件出現兩次。
  *
  * 修改內容是拿本機存著的「解鎖前備份」與「結案後」兩份 PDF 重新比對出來的（同 `revisionCheck.mjs`），
@@ -46,8 +48,9 @@ import { log } from './logger.mjs';
 import {
   batchName,
   countNewlyListed,
-  isCarriedOver,
+  fillRequestTimes,
   markReviewBatch,
+  requestIdsMissingTime,
   selectBatchEntries,
   summarizeBatches,
   withReviewBatch,
@@ -70,7 +73,7 @@ export const EVIDENCE_COLUMN = '需附佐證資料';
 export const REVIEW_NOTE_COLUMN = '審核備註';
 
 /** 案件層級的欄：同一件改了好幾處時上下合併成一格。 */
-const CASE_COLUMNS = ['編號', 'TEMSIS', '案件日期', '出勤車輛', '分隊', '解鎖時間', '申請事由'];
+const CASE_COLUMNS = ['編號', 'TEMSIS', '案件日期', '出勤車輛', '分隊', '申請時間', '解鎖時間', '申請事由'];
 /** 一處修改一列的欄。 */
 const DETAIL_COLUMNS = ['項次', '欄位', '原內容', '修改後內容', '改了哪裡'];
 /** 審核欄（v1.61.0，使用者 2026-12-02：在詳細修改內容後面填）：跟案件欄一樣同一件合併成一格。 */
@@ -93,6 +96,7 @@ const FIRST_DATA_ROW = 3;
  * @typedef {Object} RequestDetail 雲端工單上補讀的申請資料
  * @property {string} reason 申請事由
  * @property {string} requestedByName 申請人
+ * @property {string} [requestedAt] 申請時間（ISO；讀不到為空字串）
  */
 
 /**
@@ -127,10 +131,9 @@ const FIRST_DATA_ROW = 3;
  * @typedef {Object} ReportResult 回寫網頁用（**不含病患資料**）
  * @property {string} fileName 總表檔名（只含期間；放在同名期間資料夾裡）
  * @property {string} filePath 總表完整路徑（只在本機用）
- * @property {number} openCount 迄日以前解鎖、還沒結案的件數（這份不列，只回報件數；清單在網頁第一階段下載）
+ * @property {number} openCount 這段期間申請、還沒結案的件數（這份不列，只回報件數；清單在網頁第一階段下載）
  * @property {number} closedCount 這一批列的已結案件數
  * @property {number} changedCount 其中有改動的件數
- * @property {number} carriedCount 其中起日以前解鎖、之前還沒列過的件數（v1.61.0）
  * @property {number} addedCount 其中這次才新列進這一批的件數（v1.61.0）
  */
 
@@ -334,7 +337,7 @@ export function buildChangeRows(closed, details = null, decisions = new Map()) {
     const decision = decisions.get(decisionKey(entry.temsis, unlockedText));
     const caseCells = [
       caseNumber(index, closed.length), entry.temsis, entry.caseDate ?? '', entry.vehicle ?? '', entry.squad ?? '',
-      unlockedText, describeRequest(entry, details).reason,
+      formatLocalDateTime(entry.requestedAt), unlockedText, describeRequest(entry, details).reason,
     ];
     // 沒填過的留真的空白（null，不是空字串）。
     const decisionCells = [decision?.evidence || null, decision?.note || null];
@@ -354,31 +357,28 @@ function describeBatches(batches, currentName) {
 /**
  * 摘要分頁的資料列（純函式）。
  * @param {{start: string, end: string}} range
- * @param {import('./revisionTrack.mjs').RevisionEntry[]} open 迄日以前解鎖、還沒結案的（這份不列，只寫件數）
+ * @param {import('./revisionTrack.mjs').RevisionEntry[]} open 這段期間申請、還沒結案的（這份不列，只寫件數）
  * @param {ClosedCase[]} closed
  * @param {BatchInfo} [batchInfo]
  */
 export function buildSummaryRows(range, open, closed, batchInfo = { kept: 0, added: closed.length, batches: [] }) {
   const changed = closed.filter((item) => item.rows === null || item.rows.length > 0).length;
-  const carried = closed.filter((item) => isCarriedOver(item.entry, range)).length;
-  const openCarried = open.filter((entry) => isCarriedOver(entry, range)).length;
   const { review } = UNLOCK.revision.monthlyReport;
   const options = `「${review.evidenceOptions.required}／${review.evidenceOptions.notRequired}」`;
-  const earlier = `${range.start} 以前解鎖`;
   return [
-    ['這一批', `${range.start} ~ ${range.end} 解鎖的（依解鎖時間），加上更早解鎖、之前匯出時還沒結案的`],
-    ['已結案（這份列的）', `${closed.length} 件：這段期間解鎖 ${closed.length - carried} 件、${earlier}補列 ${carried} 件`
-      + `（有改動 ${changed} 件、沒有改動 ${closed.length - changed} 件）`],
+    ['這一批', `${range.start} ~ ${range.end} 申請解鎖的（依申請時間，起訖日都含；本機手動解鎖沒有申請時間，依解鎖時間）`],
+    ['已結案（這份列的）', `${closed.length} 件（有改動 ${changed} 件、沒有改動 ${closed.length - changed} 件）`],
     ['這次新列進來', `${batchInfo.added} 件`
       + (batchInfo.added < closed.length ? `（其餘 ${closed.length - batchInfo.added} 件之前匯出這一批時就列過了）` : '')],
-    ['未結案（這份不列）', `${open.length} 件（其中${earlier} ${openCarried} 件）：結案後會列進下一批；`
+    ['還沒結案（這份不列）', `${open.length} 件：結案後再匯出這一批（同樣的起訖日）就會補進來；`
       + '清單請到網頁「解鎖工單 → 比對與匯出」第一階段下載'],
     ['怎麼審核', `在「${review.sheetName}」分頁看每一件的原內容 → 修改後（點編號開原表），`
       + `最後兩欄「${EVIDENCE_COLUMN}」用下拉選${options}，需要時寫「${REVIEW_NOTE_COLUMN}」`],
     [PROGRESS_LABEL, ''],
-    ['不會重複', '列進這一批的，之後匯出別批不會再出現；同一件結案後又被解鎖修改，會以新的一次列進下一批'],
+    ['不會重複', '每一件依申請時間只屬於一批；列進這一批的，匯出別批不會再出現（兩次選的期間重疊也一樣）；'
+      + '同一件結案後又申請解鎖修改，是新的一次，依新的申請時間列'],
     ['重新匯出', `同一批（同樣的起訖日）再匯出一次時，已填的「${EVIDENCE_COLUMN}」「${REVIEW_NOTE_COLUMN}」會保留，`
-      + `後來才結案的會補進來；匯出前請先存檔並關掉這份 Excel。這次保留了 ${batchInfo.kept} 件`],
+      + `後來才結案的會補進來（兩欄空白的就是還沒審的）；匯出前請先存檔並關掉這份 Excel。這次保留了 ${batchInfo.kept} 件`],
     ['各批紀錄', describeBatches(batchInfo.batches, batchName(range))],
     ['說明', '結案前又解鎖一次的，以最後一次解鎖為準；11/3 13:40 以前送出的申請不追蹤，不會出現在這裡'],
     ['原表', '每一件的原表放在這份總表旁邊的「已結案」資料夾，資料夾名稱開頭就是編號；點「編號」可直接開啟'],
@@ -699,6 +699,28 @@ async function recordBatch(closed, name, queue) {
   }
 }
 
+/**
+ * 追蹤清單還沒記申請時間的線上工單，從雲端補讀並記進清單（v1.62.0：批次依申請時間分）。
+ * 連不上雲端、工單被刪掉的，這次先用解鎖時間判斷並提醒；補讀到的記下來，下次不必再讀。
+ *
+ * @param {import('./revisionTrack.mjs').Tracker} tracker
+ * @param {import('./unlockQueue.mjs').QueueSession|null} queue
+ * @returns {Promise<import('./revisionTrack.mjs').Tracker>}
+ */
+async function ensureRequestTimes(tracker, queue) {
+  const missing = requestIdsMissingTime(tracker.entries);
+  if (missing.length === 0) return tracker;
+  const fetched = queue ? await fetchRequestDetails(queue, missing) : new Map();
+  const times = new Map([...fetched].filter(([, detail]) => detail.requestedAt).map(([id, detail]) => [id, detail.requestedAt]));
+  const updated = times.size > 0 ? await fillRequestTimes(TRACKER_FILE, times) : tracker;
+  const stillMissing = requestIdsMissingTime(updated.entries).length;
+  if (times.size > 0) log.info(`從網頁工單補記了 ${times.size} 件的申請時間`);
+  if (stillMissing > 0) {
+    log.warn(`有 ${stillMissing} 件讀不到申請時間（${queue ? '雲端讀不到這張工單' : '沒連上雲端'}），這次先用解鎖時間判斷是哪一批`);
+  }
+  return updated;
+}
+
 /** 匯出完的訊息：保留幾件、對不回的、找不到的原表、新列進幾件。 */
 function logReportOutcome({ kept, decisionCount, missing, added, name }) {
   const config = UNLOCK.revision.monthlyReport;
@@ -716,21 +738,21 @@ function logReportOutcome({ kept, decisionCount, missing, added, name }) {
  * 產出一批解鎖修改紀錄並寫檔（總表＋原表資料夾），再把這一批記進追蹤清單。
  *
  * @param {{start: string, end: string}} range
- * @param {{queue?: import('./unlockQueue.mjs').QueueSession|null}} [options] 連得上雲端才補得到申請事由、寫得上批次
+ * @param {{queue?: import('./unlockQueue.mjs').QueueSession|null}} [options] 連得上雲端才補得到申請事由與申請時間、寫得上批次
  * @returns {Promise<ReportResult>}
  * @throws 追蹤清單讀不到或寫不進去、檔案寫不進去（例如正被 Excel 開著）時
  */
 export async function writeRevisionReport(range, options = {}) {
   const config = UNLOCK.revision.monthlyReport;
   await organizeRevisionFiles();
-  const tracker = await loadTracker(TRACKER_FILE);
+  const queue = options.queue ?? null;
+  const tracker = await ensureRequestTimes(await loadTracker(TRACKER_FILE), queue);
   const { open, closed } = selectBatchEntries(tracker.entries, range);
   const name = batchName(range);
   const added = countNewlyListed(closed);
-  const carried = closed.filter((entry) => isCarriedOver(entry, range)).length;
-  log.step(`解鎖修改紀錄（第二階段，只列已結案）：${range.start} ~ ${range.end} 這一批`
-    + `（已結案 ${closed.length} 件，其中之前留下 ${carried} 件、這次新列進 ${added} 件；`
-    + `未結案 ${open.length} 件不列，清單在網頁第一階段下載）`);
+  log.step(`解鎖修改紀錄（第二階段，只列已結案）：${range.start} ~ ${range.end} 申請的這一批`
+    + `（已結案 ${closed.length} 件，其中這次新列進 ${added} 件；`
+    + `還沒結案 ${open.length} 件不列，結案後再匯出這一批就補進來）`);
 
   const fileName = `${config.fileNamePrefix}_${name}.xlsx`;
   const outputDir = path.join(PATHS.internalDir, config.dirName, name);
@@ -738,7 +760,6 @@ export async function writeRevisionReport(range, options = {}) {
   // 先讀上次填的審核結果，再做其他事：讀不到就整個不產出，不會白跑一輪比對。
   const decisions = await readPreviousDecisions(filePath);
 
-  const queue = options.queue ?? null;
   const requestIds = closed.map((entry) => entry.requestId).filter(Boolean);
   const details = queue ? await fetchRequestDetails(queue, requestIds) : null;
   const closedCases = [];
@@ -764,9 +785,7 @@ export async function writeRevisionReport(range, options = {}) {
   log.ok(`已產出：${path.relative(process.cwd(), outputDir)}（總表＋已結案原表資料夾）`);
   logReportOutcome({ kept: countKeptDecisions(closedCases, decisions), decisionCount: decisions.size, missing, added, name });
   const changedCount = closedCases.filter((item) => item.rows === null || item.rows.length > 0).length;
-  return {
-    fileName, filePath, openCount: open.length, closedCount: closed.length, changedCount, carriedCount: carried, addedCount: added,
-  };
+  return { fileName, filePath, openCount: open.length, closedCount: closed.length, changedCount, addedCount: added };
 }
 
 /**

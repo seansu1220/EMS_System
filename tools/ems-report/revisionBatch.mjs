@@ -1,19 +1,22 @@
 /**
- * 解鎖修改紀錄的**審核批次**（v1.61.0，使用者 2026-12-02 指定）。
+ * 解鎖修改紀錄的**審核批次**（v1.61.0，使用者 2026-12-02 指定；v1.62.0 改成依申請時間）。
  *
  * 使用者每個月初做一次第二階段（決定哪些要附佐證資料），要求：
  *   - 這次篩選過的，下一次**不要再出現**（避免重複要求分隊提供佐證資料）
- *   - 但這次還沒結案、之後才結案的（例如 11 月解鎖、12 月才結案），下一次**要列進來**
  *   - 要看得出「到底輸出到哪裡了」
+ *   - v1.62.0（使用者 2026-12-02 補充）：期間依**使用者申請解鎖的時間**分，比較好分別；
+ *     11 月申請、12 月才結案的，**還是列在 11 月那批**（重新匯出 11 月就補進來），不跑到下一批
  *
- * 做法：每一件第一次被列進某一批的第二階段報表時，就在追蹤清單記下批次名稱（`reviewBatch`）。
- * 某一批（起日～迄日）要列的已結案＝解鎖時間在迄日（含）以前，而且
+ * 做法：每一件依申請時間只屬於一個期間；第一次列進某一批報表時，在追蹤清單記下批次名稱（`reviewBatch`）。
+ * 某一批（起日～迄日）要列的已結案＝申請日在起訖日之間（含），而且
  *   (a) 還沒列進任何一批，或 (b) 本來就是這一批的（同一批重新匯出，內容不變、只會多）。
- * 起日以前解鎖的就是「之前留下的」：上一批匯出時還沒結案，這一批才補列。
+ * 已列進別批的不列——兩次選的期間重疊時也不會重複。
  *
- * 同一件結案後又被解鎖修改，是新的一筆追蹤（新的解鎖時間），照樣會列進下一批——那是新的修改。
+ * 申請時間是雲端工單的 `requestedAt`：追蹤清單原本沒存，匯出時從雲端補讀並記進清單（`withRequestTimes`）。
+ * 本機手動解鎖沒有工單，申請時間就用解鎖時間。
+ * 同一件結案後又申請解鎖修改，是新的一筆追蹤（新的申請時間），依新的申請時間列。
  *
- * 這一支只有 `markReviewBatch` 碰檔案，其餘都是純函式。
+ * 這一支只有 `markReviewBatch`、`fillRequestTimes` 碰檔案，其餘都是純函式。
  */
 import { loadTracker, localDateKey, saveTracker } from './revisionTrack.mjs';
 
@@ -22,12 +25,12 @@ export const OPEN_STATES = ['waiting', 'expired', 'gaveUp'];
 
 /**
  * @typedef {Object} BatchSelection 某一批要列的案件
- * @property {import('./revisionTrack.mjs').RevisionEntry[]} closed 要列的已結案（依解鎖時間排）
- * @property {import('./revisionTrack.mjs').RevisionEntry[]} open 迄日（含）以前解鎖、還沒結案的（只算件數）
+ * @property {import('./revisionTrack.mjs').RevisionEntry[]} closed 要列的已結案（依申請時間排）
+ * @property {import('./revisionTrack.mjs').RevisionEntry[]} open 這段期間申請、還沒結案的（只算件數；結案後再匯出這一批就補進來）
  */
 
 /**
- * @typedef {Object} BatchCount 一批列了幾件（摘要與網頁的「審到哪裡」用）
+ * @typedef {Object} BatchCount 一批列了幾件（摘要的「各批紀錄」用）
  * @property {string} name 批次名稱（`{起日}至{迄日}`）
  * @property {number} count 件數
  */
@@ -41,26 +44,25 @@ export function batchName(range) {
   return `${range.start}至${range.end}`;
 }
 
-/** 解鎖日（本機時區的 `YYYY-MM-DD`）；沒有解鎖時間回傳 null。 */
-function unlockDay(entry) {
-  if (!entry.unlockedAt) return null;
-  const date = new Date(entry.unlockedAt);
+/**
+ * 申請時間（純函式）：線上工單的申請時間；本機手動解鎖、或還沒從雲端補讀到的，用解鎖時間。
+ * @param {import('./revisionTrack.mjs').RevisionEntry} entry
+ * @returns {string} ISO；都沒有回傳空字串
+ */
+export function applicationTime(entry) {
+  return entry.requestedAt || entry.unlockedAt || '';
+}
+
+/** 申請日（本機時區的 `YYYY-MM-DD`）；沒有時間回傳 null。 */
+function applicationDay(entry) {
+  const iso = applicationTime(entry);
+  if (!iso) return null;
+  const date = new Date(iso);
   return Number.isNaN(date.getTime()) ? null : localDateKey(date);
 }
 
 /**
- * 這一件是不是「之前留下的」（純函式）：起日以前就解鎖，上一批匯出時還沒結案、這一批才補列。
- * @param {import('./revisionTrack.mjs').RevisionEntry} entry
- * @param {{start: string, end: string}} range
- * @returns {boolean}
- */
-export function isCarriedOver(entry, range) {
-  const day = unlockDay(entry);
-  return day !== null && day < range.start;
-}
-
-/**
- * 挑出某一批要列的案件（純函式）。
+ * 挑出某一批要列的案件（純函式）：申請日在起訖日之間（含），依申請時間排。
  *
  * 結案前又解鎖一次的舊版（`superseded`）不列，以最後一次為準。
  * 已列進**別批**的不列——這就是「篩過的下一次不會再出現」。
@@ -74,10 +76,10 @@ export function selectBatchEntries(entries, range) {
   const candidates = entries
     .filter((entry) => entry.state !== 'superseded')
     .filter((entry) => {
-      const day = unlockDay(entry);
-      return day !== null && day <= range.end;
+      const day = applicationDay(entry);
+      return day !== null && day >= range.start && day <= range.end;
     })
-    .sort((left, right) => left.unlockedAt.localeCompare(right.unlockedAt));
+    .sort((left, right) => applicationTime(left).localeCompare(applicationTime(right)));
   return {
     closed: candidates.filter((entry) => entry.state === 'compared' && (!entry.reviewBatch || entry.reviewBatch === name)),
     open: candidates.filter((entry) => OPEN_STATES.includes(entry.state)),
@@ -93,6 +95,30 @@ export function selectBatchEntries(entries, range) {
  */
 export function countNewlyListed(closed) {
   return closed.filter((entry) => !entry.reviewBatch).length;
+}
+
+/**
+ * 哪幾張線上工單的申請時間，追蹤清單還沒記（純函式）：要從雲端補讀。
+ * @param {import('./revisionTrack.mjs').RevisionEntry[]} entries
+ * @returns {string[]} 工單文件 ID（不重複）
+ */
+export function requestIdsMissingTime(entries) {
+  return [...new Set(entries.filter((entry) => entry.requestId && !entry.requestedAt).map((entry) => entry.requestId))];
+}
+
+/**
+ * 把從雲端補讀到的申請時間記進清單（純函式，回傳新的清單）；已經有的不動。
+ * @param {import('./revisionTrack.mjs').Tracker} tracker
+ * @param {Map<string, string>} times 工單文件 ID → 申請時間（ISO）
+ * @returns {import('./revisionTrack.mjs').Tracker}
+ */
+export function withRequestTimes(tracker, times) {
+  return {
+    ...tracker,
+    entries: tracker.entries.map((entry) => (entry.requestId && !entry.requestedAt && times.get(entry.requestId)
+      ? { ...entry, requestedAt: times.get(entry.requestId) }
+      : entry)),
+  };
 }
 
 /** 同一筆追蹤的鍵（TEMSIS＋第幾版，跟 `updateTrackedEntry` 同一套）。 */
@@ -139,7 +165,24 @@ export function summarizeBatches(entries) {
 }
 
 /**
- * 把這一批列到的記進追蹤清單並存檔（讀 → 改 → 寫一次完成，用最新的清單，不蓋掉監看剛寫的）。
+ * 讀 → 改 → 寫一次完成（用最新的清單，不蓋掉監看剛寫的）。
+ * @param {string} filePath
+ * @param {(tracker: import('./revisionTrack.mjs').Tracker) => import('./revisionTrack.mjs').Tracker} change
+ * @param {string} where 錯誤訊息的發生位置
+ * @param {string} what 錯誤訊息寫「什麼記不進去」
+ */
+async function updateTracker(filePath, change, where, what) {
+  try {
+    const updated = change(await loadTracker(filePath));
+    await saveTracker(filePath, updated);
+    return updated;
+  } catch (error) {
+    throw new Error(`${what}記不進追蹤清單（${where}）：${error instanceof Error ? error.message : error}`);
+  }
+}
+
+/**
+ * 把這一批列到的記進追蹤清單並存檔。
  *
  * @param {string} filePath 追蹤清單
  * @param {import('./revisionTrack.mjs').RevisionEntry[]} listed
@@ -148,12 +191,20 @@ export function summarizeBatches(entries) {
  * @returns {Promise<import('./revisionTrack.mjs').Tracker>} 存檔後的清單
  * @throws 讀不到或寫不進追蹤清單時（訊息註明發生位置）
  */
-export async function markReviewBatch(filePath, listed, name, now = new Date()) {
-  try {
-    const updated = withReviewBatch(await loadTracker(filePath), listed, name, now);
-    await saveTracker(filePath, updated);
-    return updated;
-  } catch (error) {
-    throw new Error(`審核批次記不進追蹤清單（revisionBatch.markReviewBatch）：${error instanceof Error ? error.message : error}`);
-  }
+export function markReviewBatch(filePath, listed, name, now = new Date()) {
+  return updateTracker(
+    filePath, (tracker) => withReviewBatch(tracker, listed, name, now), 'revisionBatch.markReviewBatch', '審核批次',
+  );
+}
+
+/**
+ * 把從雲端補讀到的申請時間記進追蹤清單並存檔。
+ *
+ * @param {string} filePath 追蹤清單
+ * @param {Map<string, string>} times 工單文件 ID → 申請時間（ISO）
+ * @returns {Promise<import('./revisionTrack.mjs').Tracker>} 存檔後的清單
+ * @throws 讀不到或寫不進追蹤清單時（訊息註明發生位置）
+ */
+export function fillRequestTimes(filePath, times) {
+  return updateTracker(filePath, (tracker) => withRequestTimes(tracker, times), 'revisionBatch.fillRequestTimes', '申請時間');
 }

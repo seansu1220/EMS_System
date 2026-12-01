@@ -45,8 +45,6 @@ export interface RevisionReportControl extends ControlBase {
   closedCount: number | null;
   /** 已結案而且有改動的件數。 */
   changedCount: number | null;
-  /** 這一批裡，起日以前解鎖、之前還沒列過、這次補列的件數（v1.42）；舊版監看沒寫為 null。 */
-  carriedCount: number | null;
   /** 這一批裡，這次匯出才新列進來的件數（v1.42）；舊版監看沒寫為 null。 */
   addedCount: number | null;
   /** 失敗時的說明（固定說法，不含病患資料）。 */
@@ -64,12 +62,15 @@ export interface DateRange {
  *
  * 全部取自雲端的解鎖工單（`unlockRequests`），**不含病患資料**，所以能在網頁直接下載；
  * 第二階段（已結案的修改內容）含病患資料，仍只在救護科電腦產出。
- * v1.42 起只留使用者要的欄（使用者 2026-12-02 給的格式：編號、TEMSIS、分隊、解鎖時間、申請事由、備註）。
+ * v1.42 起只留使用者要的欄（使用者 2026-12-02 給的格式：編號、TEMSIS、分隊、解鎖時間、申請事由、備註；
+ * 期間改依申請時間後再加「申請時間」）。
  */
 export interface OpenRevisionCase {
   temsis: string;
   /** 派遣分隊；讀不到為空字串。 */
   squad: string;
+  /** 申請解鎖的時間（工單 `requestedAt`），ISO 字串；期間依它判斷。 */
+  requestedAt: string;
   /** 解鎖（＝解鎖前備份）時間，ISO 字串。 */
   unlockedAt: string;
   /** 救護科電腦最近一次確認結案狀態的時間；還沒確認過為空字串。 */
@@ -77,28 +78,32 @@ export interface OpenRevisionCase {
   reason: string;
   /** 追蹤狀態：`waiting` 等結案；`expired`、`gaveUp` 目前不會出現（見 TOOLS_SPEC 2.13），出現時照樣列出。 */
   state: 'waiting' | 'expired' | 'gaveUp';
-  /** 起日以前就解鎖、到現在還沒結案（v1.42：上一批留下的，照樣要催）。 */
-  carriedOver: boolean;
 }
 
-/** 某一批第二階段列了幾件（v1.42）。 */
-export interface ReviewBatchCount {
+/** 匯出過的一批（依申請時間的期間）目前的狀況（v1.42）。 */
+export interface ReviewBatchProgress {
   /** 批次名稱 `{起日}至{迄日}`（＝救護科電腦上的期間資料夾名稱）。 */
   name: string;
-  count: number;
+  /** 期間（從批次名稱讀出；讀不出來為空字串）。 */
+  start: string;
+  end: string;
+  /** 已列進這一批的件數。 */
+  listed: number;
+  /** 這段期間申請、已結案，但還沒列進來（再匯出這一批就會補進來）。 */
+  pendingClosed: number;
+  /** 這段期間申請、還沒結案。 */
+  open: number;
 }
 
 /**
  * 第二階段審到哪裡（v1.42，使用者 2026-12-02：要看得出到底輸出到哪裡了）。
- * 依雲端工單上的 `revision.reviewBatch` 算；不經網頁的本機手動解鎖沒有工單，不算在內。
+ * 依雲端工單上的 `revision.reviewBatch` 與申請時間算；不經網頁的本機手動解鎖沒有工單，不算在內。
  */
 export interface ReviewProgress {
-  /** 各批列了幾件，依批次名稱（＝起日）排。 */
-  batches: ReviewBatchCount[];
-  /** 已結案、還沒列進任何一批（匯出下一批時會列）。 */
-  unlistedClosed: number;
-  /** 還沒結案（結案後才會列進批次）。 */
-  open: number;
+  /** 匯出過的各批，依批次名稱（＝起日）排。 */
+  batches: ReviewBatchProgress[];
+  /** 申請時間不在任何一批裡的（還沒匯出過的期間）。 */
+  unexported: { closed: number; open: number };
 }
 
 /**
