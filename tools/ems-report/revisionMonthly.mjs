@@ -1,12 +1,19 @@
 /**
  * 解鎖修改紀錄（v1.56.0，使用者 2026-11-03 指定）：每月初匯出一段期間內解鎖過的案件。
  *
- * 報表四個分頁：
- *   1. 摘要：期間、解鎖件數、未結案／已結案件數、有改動的件數
- *   2. 未結案：哪幾件解鎖後還沒結案（含最近一次確認的救護狀態、申請事由）
- *   3. 已結案-申請事由：已結案的每一件，申請人輸入的事由與修改處數
- *   4. 已結案-修改內容：已結案的每一件改了哪裡（**原內容 → 修改後的內容**，一處一列；
+ * v1.60.0 起是兩階段的**第二階段**（使用者 2026-12-01 指定）：
+ *   第一階段＝網頁直接下載未結案清單（雲端工單就有，不含病患資料，用來催分隊結案）；
+ *   第二階段＝這份，只列**已結案**的，使用者依修改內容決定哪些要附佐證資料、哪些不用。
+ *
+ * 報表三個分頁：
+ *   1. 摘要：期間、解鎖件數、已結案（有改動／沒有改動）、未結案件數（這份不列，只寫件數）、怎麼審核
+ *   2. 佐證審核：已結案一件一列——申請人、事由、修改處數、修改的欄位，
+ *      加上使用者要填的「需附佐證資料」（下拉選單：需附／不需附）與「審核備註」，可篩選
+ *   3. 已結案-修改內容：已結案的每一件改了哪裡（**原內容 → 修改後的內容**，一處一列；
  *      v1.59.0 起再加「改了哪裡」逐字差異，例如 `在「車禍後」後面：「左」改成「右」`）
+ *
+ * 同一期間重新匯出（例如未結案的後來結案了）時，先讀上次的總表，把已填的「需附佐證資料」「審核備註」
+ * 依 TEMSIS＋解鎖時間對回新的一份，免得重新匯出就把審核結果蓋掉。上次的總表讀不到（壞掉）就不產出。
  *
  * 期間以**解鎖時間**（追蹤清單的 `unlockedAt`，本機時區）判斷，起訖日都含。
  * 結案前又解鎖一次的（`superseded`）不列，以最後一次解鎖為準，免得同一件出現兩次。
@@ -17,7 +24,6 @@
  * 輸出（v1.57.0，使用者 2026-11-03：要用資料夾分類，看總表時才好對照原表）：每個期間一個資料夾
  *   `out/internal/解鎖修改紀錄/{起日}至{迄日}/`
  *     解鎖修改紀錄_{起日}至{迄日}.xlsx   ← 總表；第一欄「編號」點下去就開那一件的原表資料夾
- *     未結案/{編號}_{TEMSIS}/解鎖前.pdf
  *     已結案/{編號}_{TEMSIS}/解鎖前.pdf、結案後.pdf、差異說明.txt
  * 原表是從 `解鎖前後比對/` 複製過來的，整個期間資料夾搬走或交給別人看時，連結照樣點得開。
  *
@@ -45,25 +51,40 @@ import {
   saveRevisionReportResult,
 } from './unlockQueue.mjs';
 
-/** 各分頁的欄位（順序即輸出順序）。 */
-export const OPEN_COLUMNS = [
-  '編號', 'TEMSIS', '案件日期', '出勤車輛', '分隊', '解鎖時間', '最近確認時間', '最近看到的救護狀態', '申請人', '申請事由', '備註',
-];
-export const REASON_COLUMNS = [
-  '編號', 'TEMSIS', '案件日期', '出勤車輛', '分隊', '申請人', '申請事由', '解鎖時間', '比對時間', '修改處數',
+/** 「佐證審核」分頁要使用者填的兩欄（重新匯出時靠這兩個欄名把上次填的讀回來）。 */
+export const EVIDENCE_COLUMN = '需附佐證資料';
+export const REVIEW_NOTE_COLUMN = '審核備註';
+
+/**
+ * 各分頁的欄位（順序即輸出順序）。
+ * 佐證審核：要填的兩欄放在修改的欄位後面，看完修改內容順手就填；解鎖、比對時間是參考用，放最後。
+ */
+export const REVIEW_COLUMNS = [
+  '編號', 'TEMSIS', '案件日期', '出勤車輛', '分隊', '申請人', '申請事由', '修改處數', '修改的欄位',
+  EVIDENCE_COLUMN, REVIEW_NOTE_COLUMN, '解鎖時間', '比對時間',
 ];
 export const CHANGE_COLUMNS = ['編號', 'TEMSIS', '案件日期', '出勤車輛', '項次', '欄位', '原內容', '修改後內容', '改了哪裡'];
 
 /** 編號欄的超連結樣式（跟 Excel 內建的超連結一樣藍色底線）。 */
 const LINK_FONT = { color: { argb: 'FF0563C1' }, underline: true };
 
-/** 算未結案的追蹤狀態（`expired`、`gaveUp` 目前不會出現，見 TOOLS_SPEC 2.13，出現時照樣要列出來）。 */
+/** 算未結案的追蹤狀態（`expired`、`gaveUp` 目前不會出現，見 TOOLS_SPEC 2.13，出現時照樣算進件數）。 */
 const OPEN_STATES = ['waiting', 'expired', 'gaveUp'];
+
+/** 第 1 列是大標、第 2 列是欄名，資料從第 3 列開始（`buildListSheet` 的版面）。 */
+const HEADER_ROW = 2;
+const FIRST_DATA_ROW = 3;
 
 /**
  * @typedef {Object} RequestDetail 雲端工單上補讀的申請資料
  * @property {string} reason 申請事由
  * @property {string} requestedByName 申請人
+ */
+
+/**
+ * @typedef {Object} ReviewDecision 使用者在「佐證審核」分頁填的（重新匯出時保留）
+ * @property {string} evidence 需附佐證資料（需附／不需附／空白）
+ * @property {string} note 審核備註
  */
 
 /**
@@ -85,7 +106,7 @@ const OPEN_STATES = ['waiting', 'expired', 'gaveUp'];
  * @typedef {Object} ReportResult 回寫網頁用（**不含病患資料**）
  * @property {string} fileName 總表檔名（只含期間；放在同名期間資料夾裡）
  * @property {string} filePath 總表完整路徑（只在本機用）
- * @property {number} openCount 未結案件數
+ * @property {number} openCount 未結案件數（這份不列，只回報件數；清單在網頁第一階段下載）
  * @property {number} closedCount 已結案件數
  * @property {number} changedCount 已結案而且有改動的件數
  */
@@ -224,44 +245,99 @@ function describeRequest(entry, details) {
   return details.get(entry.requestId) ?? { requestedByName: '', reason: '（雲端讀不到這張工單）' };
 }
 
-/** 未結案那一列的備註。 */
-function openNote(entry) {
-  if (entry.state === 'expired') return '解鎖太久沒結案，已停止追蹤';
-  if (entry.state === 'gaveUp') return '比對一直失敗，請到系統核對';
-  return entry.lastCheckedAt ? '' : '還沒確認過結案狀態';
-}
-
 /**
- * 未結案分頁的資料列（純函式）。
- * @param {import('./revisionTrack.mjs').RevisionEntry[]} open
- * @param {Map<string, RequestDetail>|null} details
+ * 審核結果對回同一件的鍵（純函式）：TEMSIS＋解鎖時間（`YYYY-MM-DD HH:mm`）。
+ * 只用 TEMSIS 不夠——同一件結案後又解鎖一次、兩次都在期間內時會有兩列，審核結果要各自保留。
+ *
+ * @param {string} temsis
+ * @param {string} unlockedText 報表上「解鎖時間」那一格的字
+ * @returns {string}
  */
-export function buildOpenRows(open, details) {
-  return open.map((entry, index) => {
-    const request = describeRequest(entry, details);
-    return [
-      caseNumber(index, open.length), entry.temsis, entry.caseDate ?? '', entry.vehicle ?? '', entry.squad ?? '',
-      formatLocalDateTime(entry.unlockedAt), formatLocalDateTime(entry.lastCheckedAt), entry.lastStatus ?? '',
-      request.requestedByName, request.reason, openNote(entry),
-    ];
-  });
+export function decisionKey(temsis, unlockedText) {
+  return `${String(temsis).trim()}|${String(unlockedText).trim()}`;
 }
 
 /**
- * 已結案-申請事由分頁的資料列（純函式）。
+ * 「修改的欄位」那一格（純函式）：改到的欄位一行一個、重複的只列一次；沒改動、讀不到檔案寫明。
+ * 完整的前後內容在「已結案-修改內容」分頁，這格只讓人一眼看出改了哪些地方。
+ *
+ * @param {ChangeRow[]|null} rows
+ * @param {number} maxLength 一格最多幾個字
+ * @returns {string}
+ */
+export function changedFieldsText(rows, maxLength) {
+  if (!rows) return '（讀不到本機紀錄表，見「已結案-修改內容」分頁）';
+  if (rows.length === 0) return '（解鎖後沒有改動任何內容）';
+  return clipCell([...new Set(rows.map((row) => row.field))].join('\n'), maxLength);
+}
+
+/**
+ * 佐證審核分頁的資料列（純函式）：已結案一件一列，上次填的審核結果依 TEMSIS＋解鎖時間對回來。
+ *
  * @param {ClosedCase[]} closed
  * @param {Map<string, RequestDetail>|null} details
+ * @param {Map<string, ReviewDecision>} [decisions] 上次匯出同一期間時填的
+ * @param {number} [maxLength] 一格最多幾個字
  */
-export function buildReasonRows(closed, details) {
+export function buildReviewRows(
+  closed, details, decisions = new Map(), maxLength = UNLOCK.revision.monthlyReport.maxCellLength,
+) {
   return closed.map(({ entry, rows }, index) => {
     const request = describeRequest(entry, details);
-    const count = rows ? rows.length : entry.changeCount;
+    const unlockedText = formatLocalDateTime(entry.unlockedAt);
+    const decision = decisions.get(decisionKey(entry.temsis, unlockedText));
     return [
       caseNumber(index, closed.length), entry.temsis, entry.caseDate ?? '', entry.vehicle ?? '', entry.squad ?? '',
-      request.requestedByName, request.reason,
-      formatLocalDateTime(entry.unlockedAt), formatLocalDateTime(entry.comparedAt), count ?? '',
+      request.requestedByName, request.reason, rows ? rows.length : (entry.changeCount ?? ''),
+      // 沒填過的留真的空白（null，不是空字串），Excel 篩選「空格」才挑得到還沒審的。
+      changedFieldsText(rows, maxLength), decision?.evidence || null, decision?.note || null,
+      unlockedText, formatLocalDateTime(entry.comparedAt),
     ];
   });
+}
+
+/**
+ * 這次有幾件對回了上次填的審核結果（純函式）。
+ * @param {ClosedCase[]} closed
+ * @param {Map<string, ReviewDecision>} decisions
+ * @returns {number}
+ */
+export function countKeptDecisions(closed, decisions) {
+  return closed.filter(({ entry }) => decisions.has(decisionKey(entry.temsis, formatLocalDateTime(entry.unlockedAt)))).length;
+}
+
+/** 儲存格顯示的字（超連結、格式化文字都取看得到的那段）；空的回傳空字串。 */
+function cellText(cell) {
+  return String(cell?.text ?? '').trim();
+}
+
+/**
+ * 從上次匯出的總表讀回使用者填的審核結果（純函式，只讀傳進來的活頁簿）。
+ *
+ * 靠分頁名稱與欄名找，不靠欄位位置：使用者在 Excel 裡排序、篩選過也對得回來。
+ * 舊版（v1.59 以前）的總表沒有這個分頁，回傳空的。兩欄都空白的列不記。
+ *
+ * @param {ExcelJS.Workbook} workbook
+ * @returns {Map<string, ReviewDecision>}
+ */
+export function extractDecisions(workbook) {
+  const decisions = new Map();
+  const sheet = workbook.getWorksheet(UNLOCK.revision.monthlyReport.review.sheetName);
+  if (!sheet) return decisions;
+  const columnOf = new Map();
+  sheet.getRow(HEADER_ROW).eachCell((cell, column) => columnOf.set(cellText(cell), column));
+  const [temsisColumn, unlockedColumn] = [columnOf.get('TEMSIS'), columnOf.get('解鎖時間')];
+  const [evidenceColumn, noteColumn] = [columnOf.get(EVIDENCE_COLUMN), columnOf.get(REVIEW_NOTE_COLUMN)];
+  if (!temsisColumn || !unlockedColumn || !evidenceColumn || !noteColumn) return decisions;
+  for (let rowNumber = FIRST_DATA_ROW; rowNumber <= sheet.rowCount; rowNumber += 1) {
+    const row = sheet.getRow(rowNumber);
+    const temsis = cellText(row.getCell(temsisColumn));
+    const evidence = cellText(row.getCell(evidenceColumn));
+    const note = cellText(row.getCell(noteColumn));
+    if (!temsis || (!evidence && !note)) continue;
+    decisions.set(decisionKey(temsis, cellText(row.getCell(unlockedColumn))), { evidence, note });
+  }
+  return decisions;
 }
 
 /**
@@ -277,16 +353,28 @@ export function buildChangeRows(closed) {
   });
 }
 
-/** 摘要分頁的資料列（純函式）。 */
-export function buildSummaryRows(range, open, closed) {
+/**
+ * 摘要分頁的資料列（純函式）。
+ * @param {{start: string, end: string}} range
+ * @param {import('./revisionTrack.mjs').RevisionEntry[]} open 未結案（這份不列，只寫件數）
+ * @param {ClosedCase[]} closed
+ * @param {number} [keptCount] 從上次總表保留下來的審核結果件數
+ */
+export function buildSummaryRows(range, open, closed, keptCount = 0) {
   const changed = closed.filter((item) => item.rows === null || item.rows.length > 0).length;
+  const { review } = UNLOCK.revision.monthlyReport;
+  const options = `「${review.evidenceOptions.required}／${review.evidenceOptions.notRequired}」`;
   return [
     ['期間（依解鎖時間，含起訖日）', `${range.start} ~ ${range.end}`],
     ['解鎖件數', `${open.length + closed.length} 件`],
-    ['未結案', `${open.length} 件`],
-    ['已結案', `${closed.length} 件（有改動 ${changed} 件、沒有改動 ${closed.length - changed} 件）`],
+    ['已結案（這份列的）', `${closed.length} 件（有改動 ${changed} 件、沒有改動 ${closed.length - changed} 件）`],
+    ['未結案（這份不列）', `${open.length} 件：清單請到網頁「解鎖工單 → 比對與匯出」第一階段下載；結案後再匯出一次這份就會列進來`],
+    ['怎麼審核', `在「${review.sheetName}」分頁逐件看申請事由與修改的欄位（完整的原內容 → 修改後在「已結案-修改內容」分頁，點編號開原表），`
+      + `「${EVIDENCE_COLUMN}」用下拉選${options}，需要時寫「${REVIEW_NOTE_COLUMN}」；用篩選挑出「${review.evidenceOptions.required}」的通知分隊`],
+    ['重新匯出', `同一期間再匯出一次時，已填的「${EVIDENCE_COLUMN}」「${REVIEW_NOTE_COLUMN}」會保留（依 TEMSIS 與解鎖時間對回）；`
+      + `匯出前請先存檔並關掉這份 Excel。這次保留了 ${keptCount} 件`],
     ['說明', '結案前又解鎖一次的，以最後一次解鎖為準；11/3 13:40 以前送出的申請不追蹤，不會出現在這裡'],
-    ['原表', '每一件的原表放在這份總表旁邊的「未結案」「已結案」資料夾，資料夾名稱開頭就是編號；各分頁點「編號」可直接開啟'],
+    ['原表', '每一件的原表放在這份總表旁邊的「已結案」資料夾，資料夾名稱開頭就是編號；各分頁點「編號」可直接開啟'],
     ['⚠ 個資', '本檔含病患資料，只供救護科內部核對，請勿外傳'],
   ];
 }
@@ -359,27 +447,77 @@ function mergeCaseCells(sheet, lastColumn) {
 }
 
 /**
+ * 佐證審核分頁的格式：要填的兩欄欄名塗淡黃、「需附佐證資料」給下拉選單、選了「需附」塗淡紅、
+ * 長文字自動換行、欄名列開篩選（一件一列、沒有合併，篩選才正常）。
+ *
+ * @param {ExcelJS.Worksheet} sheet
+ * @param {number} dataRowCount 資料列數
+ */
+function formatReviewSheet(sheet, dataRowCount) {
+  const { review } = UNLOCK.revision.monthlyReport;
+  const columnNumber = (name) => REVIEW_COLUMNS.indexOf(name) + 1;
+  const evidenceColumn = columnNumber(EVIDENCE_COLUMN);
+  const lastRow = FIRST_DATA_ROW + dataRowCount - 1;
+  for (const name of [EVIDENCE_COLUMN, REVIEW_NOTE_COLUMN]) {
+    sheet.getRow(HEADER_ROW).getCell(columnNumber(name)).fill = {
+      type: 'pattern', pattern: 'solid', fgColor: { argb: review.inputHeaderFill },
+    };
+  }
+  for (const name of ['申請事由', '修改的欄位', REVIEW_NOTE_COLUMN]) {
+    sheet.getColumn(columnNumber(name)).alignment = { wrapText: true, vertical: 'top' };
+  }
+  // 審核備註一開始是空的，依內容算會只有欄名那麼寬，給個好填的寬度。
+  sheet.getColumn(columnNumber(REVIEW_NOTE_COLUMN)).width = review.noteColumnWidth;
+  // 往右、往下捲時，欄名與編號、TEMSIS 都留在畫面上。
+  sheet.views = [{ state: 'frozen', xSplit: 2, ySplit: HEADER_ROW }];
+  const options = [review.evidenceOptions.required, review.evidenceOptions.notRequired];
+  for (let rowNumber = FIRST_DATA_ROW; rowNumber <= lastRow; rowNumber += 1) {
+    sheet.getRow(rowNumber).getCell(evidenceColumn).dataValidation = {
+      type: 'list',
+      allowBlank: true,
+      formulae: [`"${options.join(',')}"`],
+      showErrorMessage: true,
+      errorTitle: '請用下拉選單',
+      error: `只能選：${options.join('、')}`,
+    };
+  }
+  if (dataRowCount === 0) return;
+  const evidenceLetter = sheet.getColumn(evidenceColumn).letter;
+  sheet.addConditionalFormatting({
+    ref: `${evidenceLetter}${FIRST_DATA_ROW}:${evidenceLetter}${lastRow}`,
+    rules: [{
+      type: 'expression',
+      formulae: [`$${evidenceLetter}${FIRST_DATA_ROW}="${review.evidenceOptions.required}"`],
+      style: { fill: { type: 'pattern', pattern: 'solid', bgColor: { argb: review.requiredFill } } },
+    }],
+  });
+  sheet.autoFilter = { from: { row: HEADER_ROW, column: 1 }, to: { row: HEADER_ROW, column: REVIEW_COLUMNS.length } };
+}
+
+/**
  * 組出報表活頁簿（不寫檔）。
  * @param {{start: string, end: string}} range
  * @param {{open: import('./revisionTrack.mjs').RevisionEntry[], closed: ClosedCase[]}} cases
+ *   open 只算件數寫進摘要（v1.60.0 起未結案清單在網頁第一階段下載）
  * @param {Map<string, RequestDetail>|null} details
+ * @param {Map<string, ReviewDecision>} [decisions] 上次匯出同一期間時填的審核結果
  * @returns {ExcelJS.Workbook}
  */
-export function buildRevisionReportWorkbook(range, cases, details) {
+export function buildRevisionReportWorkbook(range, cases, details, decisions = new Map()) {
   const workbook = new ExcelJS.Workbook();
   const period = `${range.start} ~ ${range.end}`;
-  const { caseFolders } = UNLOCK.revision.monthlyReport;
-  buildListSheet(workbook, '摘要', `解鎖修改紀錄（${period}）`, ['項目', '內容'], buildSummaryRows(range, cases.open, cases.closed));
-  const openSheet = buildListSheet(
-    workbook, '未結案', `解鎖後未結案（${cases.open.length} 件）`, OPEN_COLUMNS, buildOpenRows(cases.open, details),
-    { wideColumns: ['申請事由', '備註'] },
+  const { caseFolders, review } = UNLOCK.revision.monthlyReport;
+  const reviewRows = buildReviewRows(cases.closed, details, decisions);
+  buildListSheet(
+    workbook, '摘要', `解鎖修改紀錄（${period}）`, ['項目', '內容'],
+    buildSummaryRows(range, cases.open, cases.closed, countKeptDecisions(cases.closed, decisions)),
   );
-  linkCaseNumbers(openSheet, caseFolders.open);
-  const reasonSheet = buildListSheet(
-    workbook, '已結案-申請事由', `已結案的申請事由（${cases.closed.length} 件）`,
-    REASON_COLUMNS, buildReasonRows(cases.closed, details), { wideColumns: ['申請事由'] },
+  // 不放寬欄（放寬是 60 字寬）：申請事由、修改的欄位依內容算到上限就好，要填的欄才不會被擠到螢幕外。
+  const reviewSheet = buildListSheet(
+    workbook, review.sheetName, `已結案：決定要不要附佐證資料（${cases.closed.length} 件）`, REVIEW_COLUMNS, reviewRows,
   );
-  linkCaseNumbers(reasonSheet, caseFolders.closed);
+  formatReviewSheet(reviewSheet, reviewRows.length);
+  linkCaseNumbers(reviewSheet, caseFolders.closed);
   const changeSheet = buildListSheet(
     workbook, '已結案-修改內容', '已結案的修改內容（原內容 → 修改後的內容）',
     CHANGE_COLUMNS, buildChangeRows(cases.closed), { wideColumns: ['原內容', '修改後內容', '改了哪裡'] },
@@ -394,52 +532,73 @@ export function buildRevisionReportWorkbook(range, cases, details) {
 }
 
 /**
- * 這一件要複製哪些原表（純函式）：未結案只有解鎖前，已結案再加結案後與差異說明。
+ * 這一件已結案的要複製哪些原表（純函式）：解鎖前、結案後與差異說明，沒有的檔不列。
  * @param {import('./revisionTrack.mjs').RevisionEntry} entry
- * @param {boolean} closed
  * @returns {{source: string, name: string}[]} source＝相對 `解鎖前後比對/` 的路徑
  */
-export function caseFilesToCopy(entry, closed) {
+export function caseFilesToCopy(entry) {
   const { caseFiles } = UNLOCK.revision.monthlyReport;
-  const files = [{ source: entry.backupFile, name: caseFiles.backup }];
-  if (closed) {
-    files.push({ source: entry.closedFile, name: caseFiles.closed }, { source: entry.reportFile, name: caseFiles.report });
-  }
-  return files.filter((file) => file.source);
+  return [
+    { source: entry.backupFile, name: caseFiles.backup },
+    { source: entry.closedFile, name: caseFiles.closed },
+    { source: entry.reportFile, name: caseFiles.report },
+  ].filter((file) => file.source);
 }
 
 /**
- * 把原表複製到期間資料夾的「未結案」「已結案」底下（每件一個資料夾，開頭是編號）。
+ * 把已結案的原表複製到期間資料夾的「已結案」底下（每件一個資料夾，開頭是編號）。
  *
- * 先清掉上次匯出同一期間留下的這兩個資料夾：案件可能從未結案變成已結案，舊的留著會兩邊都有。
+ * 先清掉上次匯出同一期間留下的「已結案」資料夾：後來才結案的會插進來，編號跟著變，舊的留著會對不上。
+ * 舊版（v1.59 以前）匯出的「未結案」資料夾也一併清掉——v1.60.0 起這份只列已結案，留著會被當成還有效。
  * 某個檔複製不了（例如本機已被刪掉）只記件數，不擋整份報表。
  *
  * @param {string} outputDir 期間資料夾
- * @param {import('./revisionTrack.mjs').RevisionEntry[]} open
  * @param {import('./revisionTrack.mjs').RevisionEntry[]} closed
  * @returns {Promise<number>} 複製不了的檔數
  */
-async function exportCaseFiles(outputDir, open, closed) {
+async function exportCaseFiles(outputDir, closed) {
   const { caseFolders } = UNLOCK.revision.monthlyReport;
-  const groups = [
-    { folder: caseFolders.open, entries: open, closed: false },
-    { folder: caseFolders.closed, entries: closed, closed: true },
-  ];
+  await fs.rm(path.join(outputDir, caseFolders.open), { recursive: true, force: true });
+  await fs.rm(path.join(outputDir, caseFolders.closed), { recursive: true, force: true });
   let missing = 0;
-  for (const group of groups) {
-    await fs.rm(path.join(outputDir, group.folder), { recursive: true, force: true });
-    for (const [index, entry] of group.entries.entries()) {
-      const relative = caseFolderPath(group.folder, caseNumber(index, group.entries.length), entry.temsis);
-      const caseDir = path.join(outputDir, ...relative.split('/'));
-      await fs.mkdir(caseDir, { recursive: true });
-      for (const file of caseFilesToCopy(entry, group.closed)) {
-        await fs.copyFile(revisionFilePath(file.source), path.join(caseDir, file.name)).catch(() => {
-          missing += 1;
-        });
-      }
+  for (const [index, entry] of closed.entries()) {
+    const relative = caseFolderPath(caseFolders.closed, caseNumber(index, closed.length), entry.temsis);
+    const caseDir = path.join(outputDir, ...relative.split('/'));
+    await fs.mkdir(caseDir, { recursive: true });
+    for (const file of caseFilesToCopy(entry)) {
+      await fs.copyFile(revisionFilePath(file.source), path.join(caseDir, file.name)).catch(() => {
+        missing += 1;
+      });
     }
   }
   return missing;
+}
+
+/**
+ * 讀回上次匯出同一期間時填的審核結果（「需附佐證資料」「審核備註」）。
+ *
+ * 沒有上次的總表就回傳空的；**有檔案卻讀不到就丟例外、不產出**——
+ * 照樣產出的話會用空白的審核欄把使用者填好的蓋掉。
+ *
+ * @param {string} filePath 這次要寫的總表路徑（同一期間＝同一個檔）
+ * @returns {Promise<Map<string, ReviewDecision>>}
+ */
+async function readPreviousDecisions(filePath) {
+  try {
+    await fs.access(filePath);
+  } catch {
+    return new Map();
+  }
+  try {
+    const previous = new ExcelJS.Workbook();
+    await previous.xlsx.readFile(filePath);
+    return extractDecisions(previous);
+  } catch (error) {
+    throw new Error(
+      `讀不到上次的總表，為免蓋掉已填的審核結果，這次先不產出（revisionMonthly.readPreviousDecisions）：`
+      + `${error instanceof Error ? error.message : error}`,
+    );
+  }
 }
 
 /**
@@ -455,32 +614,42 @@ export async function writeRevisionReport(range, options = {}) {
   await organizeRevisionFiles();
   const tracker = await loadTracker(TRACKER_FILE);
   const { open, closed } = classifyEntries(selectEntriesInRange(tracker.entries, range));
-  log.step(`解鎖修改紀錄：${range.start} ~ ${range.end}（未結案 ${open.length} 件、已結案 ${closed.length} 件）`);
-
-  const queue = options.queue ?? null;
-  const requestIds = [...open, ...closed].map((entry) => entry.requestId).filter(Boolean);
-  const details = queue ? await fetchRequestDetails(queue, requestIds) : null;
-  const closedCases = [];
-  for (const entry of closed) closedCases.push(await loadClosedCase(entry));
+  log.step(`解鎖修改紀錄（第二階段，只列已結案）：${range.start} ~ ${range.end}`
+    + `（已結案 ${closed.length} 件；未結案 ${open.length} 件不列，清單在網頁第一階段下載）`);
 
   const periodName = `${range.start}至${range.end}`;
   const fileName = `${config.fileNamePrefix}_${periodName}.xlsx`;
   const outputDir = path.join(PATHS.internalDir, config.dirName, periodName);
   const filePath = path.join(outputDir, fileName);
+  // 先讀上次填的審核結果，再做其他事：讀不到就整個不產出，不會白跑一輪比對。
+  const decisions = await readPreviousDecisions(filePath);
+
+  const queue = options.queue ?? null;
+  const requestIds = closed.map((entry) => entry.requestId).filter(Boolean);
+  const details = queue ? await fetchRequestDetails(queue, requestIds) : null;
+  const closedCases = [];
+  for (const entry of closed) closedCases.push(await loadClosedCase(entry));
+
   try {
     await fs.mkdir(outputDir, { recursive: true });
     // 先寫總表：被 Excel 開著時在這裡就停，不會先把上次的原表資料夾清掉。
-    await buildRevisionReportWorkbook(range, { open, closed: closedCases }, details).xlsx.writeFile(filePath);
+    await buildRevisionReportWorkbook(range, { open, closed: closedCases }, details, decisions).xlsx.writeFile(filePath);
   } catch (error) {
     if (error?.code === 'EBUSY' || error?.code === 'EPERM') {
       throw new Error(`${fileName} 正被其他程式開啟（通常是 Excel），無法覆寫。請關閉後再匯出一次。`);
     }
     throw new Error(`解鎖修改紀錄寫不進本機（revisionMonthly.writeRevisionReport）：${error instanceof Error ? error.message : error}`);
   }
-  const missing = await exportCaseFiles(outputDir, open, closed).catch((error) => {
+  const missing = await exportCaseFiles(outputDir, closed).catch((error) => {
     throw new Error(`原表資料夾整理失敗（revisionMonthly.exportCaseFiles）：${error instanceof Error ? error.message : error}`);
   });
-  log.ok(`已產出：${path.relative(process.cwd(), outputDir)}（總表＋未結案／已結案原表資料夾）`);
+  log.ok(`已產出：${path.relative(process.cwd(), outputDir)}（總表＋已結案原表資料夾）`);
+  const kept = countKeptDecisions(closedCases, decisions);
+  if (kept > 0) log.info(`上次填的審核結果保留了 ${kept} 件`);
+  if (decisions.size > kept) {
+    // 正常不會發生（同一期間、已比對的那一筆不會再變）；追蹤清單被手動改過才可能。舊檔已被覆寫，只能提醒去核對。
+    log.warn(`上次填的審核結果有 ${decisions.size - kept} 件對不回這次的案件（TEMSIS 或解鎖時間對不上），請到「${config.review.sheetName}」分頁核對`);
+  }
   if (missing > 0) log.warn(`有 ${missing} 個原表檔在本機找不到，沒有複製到資料夾`);
   log.info('（含病患資料，只供救護科內部核對，請勿外傳）');
   const changedCount = closedCases.filter((item) => item.rows === null || item.rows.length > 0).length;

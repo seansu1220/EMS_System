@@ -8,7 +8,9 @@
  * 三種角色都能用；「解鎖專用」帳號只看得到自己送出的工單（安全規則同步限制）。
  *
  * 管理員多一個「比對與匯出」分頁（v1.38，使用者 2026-11-03 指定，版面才不會太長）：
- * 立即比對與匯出解鎖修改紀錄。網址 `#revision` 直接開該分頁；非管理員一律只看到解鎖工單。
+ * 立即比對，以及確認同仁修改內容的兩階段（v1.41，使用者 2026-12-01 指定）——第一階段在網頁直接下載
+ * 未結案清單、第二階段由救護科電腦產出已結案的修改內容與佐證審核欄。網址 `#revision` 直接開該分頁；
+ * 非管理員一律只看到解鎖工單。
  */
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
@@ -40,6 +42,7 @@ import type { UnlockPolicy } from '../types/unlockPolicy';
 import { UnlockLockPanel } from '../components/UnlockLockPanel';
 import { RevisionCheckPanel } from '../components/RevisionCheckPanel';
 import { RevisionReportPanel } from '../components/RevisionReportPanel';
+import { OpenRevisionPanel } from '../components/OpenRevisionPanel';
 import {
   Badge,
   Button,
@@ -319,6 +322,7 @@ export function UnlockPage() {
       {user && canManage && (
         <div hidden={shown !== 'revision'} className="space-y-6">
           <RevisionCheckPanel user={user} />
+          <OpenRevisionPanel requests={requests} />
           <RevisionReportPanel user={user} />
         </div>
       )}

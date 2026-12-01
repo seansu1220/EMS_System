@@ -27,7 +27,7 @@
  *   npm run tool:ems -- device-reset         試跑：看裝置管理裡有哪些卡在「持續取得資料」
  *   npm run tool:ems -- device-reset --execute   真的把那些裝置先鎖定再啟用
  *   npm run tool:ems -- revision-check       解鎖過的案件結案了沒？結案就比對解鎖前後的紀錄表
- *   npm run tool:ems -- revision-report      解鎖修改紀錄：上個月解鎖過的案件（未結案、修改內容、申請事由）
+ *   npm run tool:ems -- revision-report      解鎖修改紀錄（第二階段）：上個月解鎖、已結案的修改內容與佐證審核欄
  *   npm run tool:ems -- revision-report --from=2026-10-01 --to=2026-10-15   指定日期範圍（依解鎖時間）
  *   npm run tool:ems -- sheet-sample         取 3 張最近的紀錄表，寫出遮蔽過個資的版面結構（規劃比對用）
  *   npm run tool:ems -- open-cases           未結案案件統整（會問日期範圍）
@@ -1412,8 +1412,9 @@ function resolveRevisionReportRange(options) {
 }
 
 /**
- * 解鎖修改紀錄（`revision-report`，v1.56.0）：匯出一段期間內解鎖過的案件——
- * 未結案的有哪幾件、已結案的每一件改了什麼（原內容 → 修改後）、申請事由。
+ * 解鎖修改紀錄（`revision-report`，v1.56.0）：匯出一段期間內解鎖過、已結案的案件——
+ * 每一件改了什麼（原內容 → 修改後）、申請事由，以及讓使用者填「需附佐證資料」的審核分頁。
+ * v1.60.0 起是兩階段的第二階段：未結案清單改在網頁直接下載，這份只寫未結案件數。
  *
  * 只讀本機的追蹤清單與 PDF，**不必登入救護系統**；連得上雲端才補得到申請事由。
  * 平常也可以在網頁「比對與匯出」分頁按匯出，由監看程式產出（見 `revisionMonthly.mjs`）。

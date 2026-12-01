@@ -56,6 +56,32 @@ export interface DateRange {
 }
 
 /**
+ * 第一階段「未結案清單」的一件（v1.41，使用者 2026-12-01 指定：先篩出還沒結案的匯出 Excel）。
+ *
+ * 全部取自雲端的解鎖工單（`unlockRequests`），**不含病患資料**，所以能在網頁直接下載；
+ * 第二階段（已結案的修改內容）含病患資料，仍只在救護科電腦產出。
+ */
+export interface OpenRevisionCase {
+  temsis: string;
+  /** 案件日期時間（本機工具回寫的原文，例如 `2026/07/12 10:38:41`）；讀不到為空字串。 */
+  caseDate: string;
+  /** 出勤車輛；讀不到為空字串。 */
+  vehicle: string;
+  /** 派遣分隊；讀不到為空字串。 */
+  squad: string;
+  /** 解鎖（＝解鎖前備份）時間，ISO 字串。 */
+  unlockedAt: string;
+  /** 救護科電腦最近一次確認結案狀態的時間；還沒確認過為空字串。 */
+  lastCheckedAt: string;
+  /** 最近一次看到的救護狀態（例如「未結案」「已填寫」）；還沒確認過為空字串。 */
+  lastStatus: string;
+  requestedByName: string;
+  reason: string;
+  /** 追蹤狀態：`waiting` 等結案；`expired`、`gaveUp` 目前不會出現（見 TOOLS_SPEC 2.13），出現時照樣列出。 */
+  state: 'waiting' | 'expired' | 'gaveUp';
+}
+
+/**
  * 畫面上要顯示的階段：
  * - idle：從沒按過
  * - waiting：按了，監看程式還沒接手

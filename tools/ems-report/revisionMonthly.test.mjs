@@ -7,6 +7,7 @@
  *   3. 原內容 → 修改後：判斷得出欄位時一欄一列，判斷不出時整段照列
  *   4. 申請事由：線上工單從雲端補讀，手動解鎖、讀不到時寫明
  *   5. 編號與原表資料夾對得起來：總表第一欄點下去開的，就是複製原表的那個資料夾
+ *   6. 第二階段（v1.60.0）：只列已結案；佐證審核分頁有下拉選單，重新匯出時上次填的審核結果對得回來
  *
  * 執行：npm run tool:ems:test
  */
@@ -15,18 +16,26 @@ process.env.TZ = 'Asia/Taipei';
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import ExcelJS from 'exceljs';
 import {
+  REVIEW_COLUMNS,
   buildChangeRows,
-  buildOpenRows,
-  buildReasonRows,
+  buildReviewRows,
   buildRevisionReportWorkbook,
   caseFilesToCopy,
   caseFolderPath,
   caseNumber,
+  changedFieldsText,
   classifyEntries,
+  countKeptDecisions,
+  decisionKey,
+  extractDecisions,
   selectEntriesInRange,
   toChangeRows,
 } from './revisionMonthly.mjs';
+
+/** 佐證審核分頁某一欄的欄號（從 1 起算）。 */
+const reviewColumn = (name) => REVIEW_COLUMNS.indexOf(name) + 1;
 
 /** 造一筆追蹤項目（只填報表用得到的欄位）。 */
 function entry(overrides = {}) {
@@ -145,17 +154,23 @@ test('申請事由：線上工單從雲端補讀；手動解鎖、沒連上、�
     { entry: entry({ requestId: null }), rows: [], error: null },
     { entry: entry({ requestId: 'req-gone' }), rows: [], error: null },
   ];
-  const reasons = buildReasonRows(closed, details).map((row) => row[6]);
+  const reasonAt = reviewColumn('申請事由') - 1;
+  const reasons = buildReviewRows(closed, details).map((row) => row[reasonAt]);
   assert.deepEqual(reasons, ['補登生命徵象', '（本機手動解鎖，沒有線上申請事由）', '（雲端讀不到這張工單）']);
-  assert.equal(buildOpenRows([entry({ state: 'waiting' })], null)[0][9], '（沒連上雲端，讀不到事由）');
+  assert.equal(buildReviewRows([closed[0]], null)[0][reasonAt], '（沒連上雲端，讀不到事由）');
 });
 
-test('活頁簿有摘要、未結案、已結案-申請事由、已結案-修改內容四個分頁', () => {
+test('第二階段只列已結案：分頁是摘要、佐證審核、已結案-修改內容；未結案只在摘要寫件數', () => {
   const workbook = buildRevisionReportWorkbook(OCTOBER, {
-    open: [entry({ state: 'waiting' })],
+    open: [entry({ state: 'waiting', temsis: 'OPEN1' }), entry({ state: 'waiting', temsis: 'OPEN2' })],
     closed: [{ entry: entry(), rows: [{ field: '血壓', before: '120/80', after: '130/85' }], error: null }],
   }, null);
-  assert.deepEqual(workbook.worksheets.map((sheet) => sheet.name), ['摘要', '未結案', '已結案-申請事由', '已結案-修改內容']);
+  assert.deepEqual(workbook.worksheets.map((sheet) => sheet.name), ['摘要', '佐證審核', '已結案-修改內容']);
+  const summary = workbook.getWorksheet('摘要');
+  const openLine = summary.getColumn(2).values.find((value) => String(value).startsWith('2 件：清單請到網頁'));
+  assert.ok(openLine, '摘要要寫未結案件數，並指到網頁第一階段');
+  const allText = workbook.worksheets.flatMap((sheet) => sheet.getSheetValues().flat()).map(String).join('|');
+  assert.equal(allText.includes('OPEN1'), false, '未結案的 TEMSIS 不列在這份');
 });
 
 test('編號補零到至少 2 位，件數破百補到 3 位；資料夾名稱是「編號_TEMSIS」', () => {
@@ -164,12 +179,9 @@ test('編號補零到至少 2 位，件數破百補到 3 位；資料夾名稱�
   assert.equal(caseFolderPath('已結案', '03', '2026-1012 10100'), '已結案/03_2026101210100');
 });
 
-test('要複製的原表：未結案只有解鎖前；已結案再加結案後與差異說明，沒有的檔不列', () => {
+test('要複製的原表：解鎖前、結案後與差異說明，沒有的檔不列', () => {
   const closedEntry = entry({ backupFile: 'x/before.pdf', closedFile: 'x/after.pdf', reportFile: null });
-  assert.deepEqual(caseFilesToCopy(entry({ state: 'waiting', backupFile: 'x/before.pdf' }), false), [
-    { source: 'x/before.pdf', name: '解鎖前.pdf' },
-  ]);
-  assert.deepEqual(caseFilesToCopy(closedEntry, true), [
+  assert.deepEqual(caseFilesToCopy(closedEntry), [
     { source: 'x/before.pdf', name: '解鎖前.pdf' },
     { source: 'x/after.pdf', name: '結案後.pdf' },
   ]);
@@ -184,8 +196,7 @@ test('總表各分頁的編號是超連結，指向同一件的原表資料夾',
     ],
   }, null);
   const linkAt = (sheetName, rowNumber) => workbook.getWorksheet(sheetName).getRow(rowNumber).getCell(1).value;
-  assert.deepEqual(linkAt('未結案', 3), { text: '01', hyperlink: '未結案/01_OPEN1' });
-  assert.deepEqual(linkAt('已結案-申請事由', 4), { text: '02', hyperlink: '已結案/02_DONE2' });
+  assert.deepEqual(linkAt('佐證審核', 4), { text: '02', hyperlink: '已結案/02_DONE2' });
   assert.deepEqual(linkAt('已結案-修改內容', 3), { text: '01', hyperlink: '已結案/01_DONE1' });
 });
 
@@ -265,4 +276,92 @@ test('修改內容分頁最後一欄是「改了哪裡」，自動換行', () =>
   assert.equal(sheet.getCell('I2').value, '改了哪裡');
   assert.equal(sheet.getCell('I3').value, '‧ 在「車禍後」後面：「左」改成「右」');
   assert.equal(sheet.getColumn(9).alignment?.wrapText, true);
+});
+
+test('修改的欄位：一行一個、重複的只列一次；沒改動、讀不到檔案寫明', () => {
+  const rows = [
+    { field: 'GCS-E', before: '4', after: '1' },
+    { field: '補述欄', before: '舊', after: '新' },
+    { field: 'GCS-E', before: '3', after: '2' },
+  ];
+  assert.equal(changedFieldsText(rows, 2000), 'GCS-E\n補述欄');
+  assert.equal(changedFieldsText([], 2000), '（解鎖後沒有改動任何內容）');
+  assert.match(changedFieldsText(null, 2000), /讀不到本機紀錄表/);
+});
+
+test('佐證審核分頁：需附佐證資料有下拉選單、要填的欄名塗色、可篩選、凍結表頭', () => {
+  const workbook = buildRevisionReportWorkbook(OCTOBER, {
+    open: [],
+    closed: [
+      { entry: entry({ temsis: 'DONE1' }), rows: [{ field: '血壓', before: '120/80', after: '130/85' }], error: null },
+      { entry: entry({ temsis: 'DONE2' }), rows: [], error: null },
+    ],
+  }, null);
+  const sheet = workbook.getWorksheet('佐證審核');
+  const evidence = reviewColumn('需附佐證資料');
+  assert.deepEqual(sheet.getRow(2).values.slice(1), REVIEW_COLUMNS);
+  for (const rowNumber of [3, 4]) {
+    const validation = sheet.getRow(rowNumber).getCell(evidence).dataValidation;
+    assert.equal(validation.type, 'list');
+    assert.deepEqual(validation.formulae, ['"需附,不需附"']);
+  }
+  assert.equal(sheet.getRow(2).getCell(evidence).fill.fgColor.argb, 'FFFFF2CC');
+  assert.equal(sheet.getRow(2).getCell(reviewColumn('審核備註')).fill.fgColor.argb, 'FFFFF2CC');
+  assert.deepEqual(sheet.autoFilter, { from: { row: 2, column: 1 }, to: { row: 2, column: REVIEW_COLUMNS.length } });
+  assert.equal(sheet.views[0].ySplit, 2);
+  const [rule] = sheet.conditionalFormattings[0].rules;
+  const letter = sheet.getColumn(evidence).letter;
+  assert.deepEqual(rule.formulae, [`$${letter}3="需附"`]);
+  assert.equal(sheet.getCell(`${letter}3`).value, null, '還沒填過就是空白');
+});
+
+test('沒有已結案的件數時也產得出來（不加條件格式、不開篩選）', () => {
+  const workbook = buildRevisionReportWorkbook(OCTOBER, { open: [entry({ state: 'waiting' })], closed: [] }, null);
+  const sheet = workbook.getWorksheet('佐證審核');
+  assert.equal(sheet.conditionalFormattings.length, 0);
+  assert.equal(sheet.autoFilter ?? null, null);
+});
+
+test('重新匯出：上次填的審核結果依 TEMSIS＋解鎖時間對回來；排序過、同一件解鎖兩次也對得上', async () => {
+  const first = entry({ temsis: 'DONE1', unlockedAt: '2026-10-05T02:00:00.000Z' });
+  const againFirst = entry({ temsis: 'DONE1', unlockedAt: '2026-10-20T02:00:00.000Z' });
+  const second = entry({ temsis: 'DONE2', unlockedAt: '2026-10-10T02:00:00.000Z' });
+  const closed = [first, second, againFirst].map((item) => ({ entry: item, rows: [], error: null }));
+  const previous = buildRevisionReportWorkbook(OCTOBER, { open: [], closed }, null);
+
+  // 使用者在 Excel 裡填了兩件，然後把列的順序整個倒過來再存檔（模擬排序過）。
+  const sheet = previous.getWorksheet('佐證審核');
+  const evidence = reviewColumn('需附佐證資料');
+  const note = reviewColumn('審核備註');
+  sheet.getRow(3).getCell(evidence).value = '需附';
+  sheet.getRow(3).getCell(note).value = '改了到院時間，請附派遣紀錄';
+  sheet.getRow(5).getCell(evidence).value = '不需附';
+  const dataRows = [3, 4, 5].map((rowNumber) => sheet.getRow(rowNumber).values.slice(1));
+  dataRows.reverse().forEach((values, index) => { sheet.getRow(3 + index).values = values; });
+
+  // 存檔再讀回（走一趟真的 xlsx 格式，確認讀得回來）。
+  const reloaded = new ExcelJS.Workbook();
+  await reloaded.xlsx.load(await previous.xlsx.writeBuffer());
+  const decisions = extractDecisions(reloaded);
+  assert.equal(decisions.size, 2);
+  assert.deepEqual(decisions.get(decisionKey('DONE1', '2026-10-05 10:00')), { evidence: '需附', note: '改了到院時間，請附派遣紀錄' });
+  assert.deepEqual(decisions.get(decisionKey('DONE1', '2026-10-20 10:00')), { evidence: '不需附', note: '' });
+
+  // 後來又多結案一件（DONE3），重新匯出：舊的兩件保留、新的一件空白。
+  const later = [...closed, { entry: entry({ temsis: 'DONE3', unlockedAt: '2026-10-25T02:00:00.000Z' }), rows: [], error: null }];
+  const rows = buildReviewRows(later, null, decisions);
+  const pick = (row) => [row[1], row[evidence - 1], row[note - 1]];
+  assert.deepEqual(rows.map(pick), [
+    ['DONE1', '需附', '改了到院時間，請附派遣紀錄'],
+    ['DONE2', null, null],
+    ['DONE1', '不需附', null],
+    ['DONE3', null, null],
+  ]);
+  assert.equal(countKeptDecisions(later, decisions), 2);
+});
+
+test('舊版總表（沒有佐證審核分頁）讀回來是空的，不會出錯', () => {
+  const old = new ExcelJS.Workbook();
+  old.addWorksheet('已結案-申請事由').addRow(['舊版']);
+  assert.equal(extractDecisions(old).size, 0);
 });
