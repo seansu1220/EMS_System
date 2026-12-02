@@ -49,8 +49,20 @@ export const REVIEW_COLUMNS = [
   '要看的檔案（已下載）', '程式判讀', '判斷依據', '你的判定', '你的備註',
 ];
 
-/** 「處理狀態」欄的兩個值。填過判定的就不必再看了。 */
-const STATUS = { todo: '★ 還沒填', done: '已填，不用再看' };
+/**
+ * 「處理狀態」欄的值。填過判定的就不必再看了。
+ *
+ * `appealed`（2026-12-02 加）：分隊有提報申訴、配對到這件案子——申訴在人工判定**之後**才套，
+ * 不論這裡填什麼都會算進分子（使用者決定維持申訴優先），因此標成不用看。
+ * 2026-11 實跑：使用者在一件空檔案子上填了「不算」，結果被申訴補回分子，他完全不知道。
+ */
+export const STATUS = { todo: '★ 還沒填', done: '已填，不用再看', appealed: '分隊有申訴，不用看' };
+
+/** 排序：還要動手的排最前面，申訴的（看了也不影響結果）排最後。 */
+const STATUS_ORDER = [STATUS.todo, STATUS.done, STATUS.appealed];
+
+/** 有申訴的列，「為什麼要你看」欄最前面加這一句。 */
+const APPEAL_NOTE = '分隊有提報申訴：這件會依申訴算進分子，你填什麼都不影響結果，不用看';
 
 /** 使用者要填的那一欄，以及兩個合法的值。 */
 export const REVIEW_COLUMN = '你的判定';
@@ -488,9 +500,11 @@ export function buildReviewRows(outcomes, unknownVerdict, isCounted = () => fals
  * @param {string[][]} freshRows {@link buildReviewRows} 的輸出
  * @param {Map<string, string[]>} previousRows 上次檔案裡的整列
  * @param {Map<string, {decision: string, note: string}>} decisions
+ * @param {Set<string>} [appealedTemsis] 分隊有申訴、會依申訴算進分子的案件
+ *   （`ekgAppeal.appealedCaseTemsis` 的輸出）；這幾列標成 {@link STATUS}.appealed
  * @returns {string[][]}
  */
-export function mergeReviewRows(freshRows, previousRows, decisions) {
+export function mergeReviewRows(freshRows, previousRows, decisions, appealedTemsis = new Set()) {
   const temsisIndex = REVIEW_COLUMNS.indexOf('TEMSIS');
   const decisionIndex = REVIEW_COLUMNS.indexOf(REVIEW_COLUMN);
   const noteIndex = REVIEW_COLUMNS.indexOf('你的備註');
@@ -525,14 +539,32 @@ export function mergeReviewRows(freshRows, previousRows, decisions) {
    */
   const squadIndex = REVIEW_COLUMNS.indexOf('分隊');
   for (const row of merged) {
-    row[statusIndex] = row[decisionIndex] ? STATUS.done : STATUS.todo;
+    if (appealedTemsis.has(row[temsisIndex])) {
+      // 有申訴的不論填了沒都標成不用看：填了「不算」也會被申訴補回去，標「已填」會讓人以為生效了。
+      row[statusIndex] = STATUS.appealed;
+      row[reasonIndex] = `${APPEAL_NOTE}；${row[reasonIndex] ?? ''}`;
+    } else {
+      row[statusIndex] = row[decisionIndex] ? STATUS.done : STATUS.todo;
+    }
   }
 
   // 還沒填判定的排前面：使用者開檔案要做的事就是填那些。
+  // 用明確的順序排，不靠字串比大小：三個狀態的中文字序跟「要不要動手」無關。
   return merged.sort(
-    (left, right) => String(left[statusIndex]).localeCompare(String(right[statusIndex]), 'zh-Hant')
+    (left, right) => STATUS_ORDER.indexOf(left[statusIndex]) - STATUS_ORDER.indexOf(right[statusIndex])
       || String(left[squadIndex]).localeCompare(String(right[squadIndex]), 'zh-Hant'),
   );
+}
+
+/**
+ * 這一列還要不要使用者動手（純函式）：沒填判定、也不是申訴案件。
+ *
+ * @param {string[]} row 與 {@link REVIEW_COLUMNS} 同順序
+ * @returns {boolean}
+ */
+export function isReviewRowPending(row) {
+  return row[REVIEW_COLUMNS.indexOf('處理狀態')] !== STATUS.appealed
+    && !row[REVIEW_COLUMNS.indexOf(REVIEW_COLUMN)];
 }
 
 /**
@@ -556,10 +588,13 @@ export async function writeReviewList(rows, monthRange) {
   await fs.mkdir(path.dirname(filePath), { recursive: true });
   const workbook = new ExcelJS.Workbook();
   // 大標直接寫「還有幾件要填」：使用者開檔案第一眼要知道的就是這個。
-  const todoCount = rows.filter((row) => !row[REVIEW_COLUMNS.indexOf(REVIEW_COLUMN)]).length;
+  // 申訴的那幾件不算「要填」：填了也不影響結果（見 `STATUS.appealed`）。
+  const todoCount = rows.filter(isReviewRowPending).length;
+  const appealedCount = rows.filter((row) => row[REVIEW_COLUMNS.indexOf('處理狀態')] === STATUS.appealed).length;
+  const appealedNote = appealedCount > 0 ? `；其中 ${appealedCount} 件分隊有申訴，不用看` : '';
   const title = todoCount === 0
-    ? `${monthRange.label}　${REVIEW.heading}　←　全部都填好了，不用再動`
-    : `${monthRange.label}　${REVIEW.heading}　←　還有 ${todoCount} 件要填（共 ${rows.length} 件）`
+    ? `${monthRange.label}　${REVIEW.heading}　←　沒有要你填的了，不用再動（共 ${rows.length} 件${appealedNote}）`
+    : `${monthRange.label}　${REVIEW.heading}　←　還有 ${todoCount} 件要填（共 ${rows.length} 件${appealedNote}）`
       + `：在「${REVIEW_COLUMN}」欄填「${DECISION.count}」或「${DECISION.skip}」，存檔後再跑一次`;
 
   const sheet = buildListSheet(
@@ -601,7 +636,7 @@ export async function writeReviewList(rows, monthRange) {
 
   log.ok(
     `人工判定清單已寫出：${path.relative(process.cwd(), filePath)}`
-      + `（共 ${rows.length} 件，${todoCount === 0 ? '**全部都填好了**' : `其中 ${todoCount} 件還沒填`}）`,
+      + `（共 ${rows.length} 件，${todoCount === 0 ? '**沒有要你填的了**' : `其中 ${todoCount} 件還沒填`}${appealedNote}）`,
   );
   return { filePath, pending: todoCount };
 }

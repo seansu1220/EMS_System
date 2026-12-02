@@ -26,6 +26,8 @@ import {
   reviewFilePath,
   writeReviewList,
   hasBrokenReviewFile,
+  isReviewRowPending,
+  STATUS,
 } from './ekgReview.mjs';
 import { countsAsNumerator, VERDICT } from './ekgVerify.mjs';
 import { PATHS } from './config.mjs';
@@ -163,6 +165,37 @@ test('沒填的排前面，而且填過的要標成「已填」', () => {
   assert.equal(at(merged[0], 'TEMSIS'), 'T-2', '還沒填的要排在最前面');
   assert.match(String(at(merged[0], '處理狀態')), /還沒填/);
   assert.match(String(at(merged[1], '處理狀態')), /已填/);
+});
+
+test('分隊有申訴的列標成「不用看」、排最後，填了「不算」也一樣', () => {
+  // 2026-12-02 加。2026-11 實跑：使用者在一件空檔案子上填了「不算」，
+  // 但分隊有申訴，申訴（在人工判定之後才套）把它補回分子，而清單上還寫「已填」——他完全不知道。
+  const row = (squad, temsis, decision) => REVIEW_COLUMNS.map((name) => {
+    if (name === '分隊') return squad;
+    if (name === 'TEMSIS') return temsis;
+    if (name === REVIEW_COLUMN) return decision;
+    if (name === '為什麼要你看') return '程式判定不出來';
+    return '';
+  });
+  const merged = mergeReviewRows(
+    [row('甲隊', 'T-1', DECISION.skip), row('乙隊', 'T-2', ''), row('丙隊', 'T-3', DECISION.count)],
+    new Map(),
+    new Map(),
+    new Set(['T-1']),
+  );
+
+  assert.deepEqual(merged.map((item) => at(item, 'TEMSIS')), ['T-2', 'T-3', 'T-1'], '還沒填 → 已填 → 申訴');
+  assert.equal(at(merged[2], '處理狀態'), STATUS.appealed);
+  assert.match(String(at(merged[2], '為什麼要你看')), /^分隊有提報申訴.*不用看；程式判定不出來$/);
+  assert.equal(at(merged[2], REVIEW_COLUMN), DECISION.skip, '使用者填的照樣留著，不可以擦掉');
+  assert.deepEqual(merged.map(isReviewRowPending), [true, false, false], '申訴的不算還要填');
+});
+
+test('沒傳申訴名單時，行為與從前完全相同', () => {
+  const fresh = buildReviewRows([outcome('T-1')], VERDICT.unknown);
+  const merged = mergeReviewRows(fresh, new Map(), new Map());
+  assert.equal(at(merged[0], '處理狀態'), STATUS.todo);
+  assert.doesNotMatch(String(at(merged[0], '為什麼要你看')), /申訴/);
 });
 
 test('整條來回：寫出去的檔案，填了判定之後讀得回來', async (context) => {

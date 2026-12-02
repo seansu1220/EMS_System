@@ -66,7 +66,32 @@ export function parseAppealDate(text) {
  * @property {string} matchedBy 用什麼條件配對到的（供複核）
  * @property {string} squad **實際要調整的分隊**：配對到案件時用系統登記的那一個，
  *   系統查不到時才用表上車號推出來的；兩者都沒有時為空字串（那種列一律不動數字）
+ * @property {string} [caseTemsis] 配對到的**系統案件**的 TEMSIS（只有「已計入」「補進分子」有值）。
+ *   與 `appeal.temsis` 分開放：靠「分隊＋發生地點＋時間」配對到的，表上填的編號
+ *   本來就對不上系統那件（多半是 17 碼），要拿它對回人工判定清單就得用系統的編號。
  */
+
+/** 這兩種結果代表「這件會依申訴算進分子」（見 {@link appealedCaseTemsis}）。 */
+const COUNTED_BY_APPEAL = new Set(['已計入', '補進分子']);
+
+/**
+ * 有申訴、而且配對到系統案件的 TEMSIS（純函式，2026-12-02 加）。
+ *
+ * 這些案件**不論人工判定填什麼都會算進分子**：申訴是在人工判定之後才套的，
+ * 填「不算」→ 這件變成沒算 → 申訴把它「補進分子」；填「算」或程式自己判過 →「已計入」。
+ * 使用者 2026-12-02 決定維持「申訴優先」（分隊說明了是非個人因素沒傳成功），
+ * 但人工判定清單要標出來，不要讓他白看一件、還以為自己填的會生效。
+ *
+ * @param {AppealResult[]|null|undefined} results
+ * @returns {Set<string>}
+ */
+export function appealedCaseTemsis(results) {
+  return new Set(
+    (results ?? [])
+      .filter((item) => COUNTED_BY_APPEAL.has(item.outcome) && item.caseTemsis)
+      .map((item) => item.caseTemsis),
+  );
+}
 
 /**
  * 把人手填的時間寫法整理成 `parseDateTime` 看得懂的樣子。
@@ -349,6 +374,7 @@ export function matchAppeals(appeals, cases, excludedCases = []) {
           outcome: '已計入',
           matchedBy,
           squad: matched.squad,
+          caseTemsis: matched.temsis,
           reason: `這件本來就已經算進分子了，不重複加${note}`,
         };
       }
@@ -357,6 +383,7 @@ export function matchAppeals(appeals, cases, excludedCases = []) {
         outcome: '補進分子',
         matchedBy,
         squad: matched.squad,
+        caseTemsis: matched.temsis,
         reason: `原本${matched.hasTwelveLead ? '查核未通過' : '沒有 12 導程可查核'}，依申訴改列為到院前傳出${note}`,
       };
     }

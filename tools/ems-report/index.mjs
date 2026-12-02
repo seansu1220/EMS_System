@@ -119,6 +119,7 @@ import {
 import { buildDenominatorCases, writeLedger } from './ekgLedger.mjs';
 import {
   applyAppealSheet,
+  appealedCaseTemsis,
   fetchAppealSheet,
   resolveAppealColumns,
   parseAppeals,
@@ -637,7 +638,10 @@ function printRunResult(input) {
   const denominator = sum(input.denominatorCounts);
   const numerator = sum(input.numeratorCounts);
   const ratio = denominator === 0 ? '—' : `${((numerator / denominator) * 100).toFixed(1)}%`;
-  const pending = input.outcomes.filter((item) => item.verdict === VERDICT.unknown).length;
+  // 判定不出來、但你已經填了人工判定或分隊有申訴的，最後算不算已經定了，不必再提醒（2026-12-02 改）。
+  const appealedTemsis = appealedCaseTemsis(input.appeals?.results);
+  const pending = input.outcomes.filter((item) => item.verdict === VERDICT.unknown
+    && !item.manual && !appealedTemsis.has(item.temsis)).length;
   const appealed = sum(input.appeals?.numerator);
 
   log.step(`執行結果（${input.monthRange.label}）`);
@@ -648,7 +652,7 @@ function printRunResult(input) {
   log.info(`　分子（到院前傳出）：${numerator} 件`);
   log.info(`　全局傳輸率：${ratio}`);
   log.info(`　已排除（處置勾CPR＝OHCA）：${input.excluded?.cases.length ?? 0} 件，分母分子都沒算`);
-  if (pending > 0) log.warn(`　判定不出來：${pending} 件（不計入分子，比率會略低於實際）`);
+  if (pending > 0) log.warn(`　判定不出來、也還沒有人工判定或申訴：${pending} 件（不計入分子，比率會略低於實際）`);
   if (appealed > 0) log.info(`　申訴補回分子：${appealed} 件`);
   printRemarkReasons(input.remarkRows ?? []);
   if (input.reviewPending > 0 && input.reviewListPath) {
@@ -692,6 +696,26 @@ function printManualDecisions(manual, unreadable, monthRange) {
     );
     log.info(`　　多半是查詢期間換了，或那件案子已不在 ${monthRange.label} 的母體內。`);
   }
+}
+
+/**
+ * 你填了「不算」、但分隊有申訴而**仍然算進分子**的案件，要當場講出來（2026-12-02 加）。
+ *
+ * 申訴在人工判定之後才套，使用者決定維持「申訴優先」。不講的話，
+ * 前面「填『不算』：N 件，不計入分子」那一行就是錯的，而他無從得知（2026-11 實際發生）。
+ *
+ * @param {import('./ekgVerify.mjs').VerifyOutcome[]} outcomes 已套用人工判定
+ * @param {Set<string>} appealedTemsis `appealedCaseTemsis()` 的輸出
+ */
+function printAppealOverrides(outcomes, appealedTemsis) {
+  const overridden = outcomes.filter((item) => item.manual?.decision === DECISION.skip
+    && appealedTemsis.has(item.temsis));
+  if (overridden.length === 0) return;
+  log.warn(
+    `有 ${overridden.length} 件你在人工判定清單填「${DECISION.skip}」，但分隊有提報申訴，`
+      + '依「申訴優先」仍算進分子：'
+      + overridden.map((item) => `${item.squad} ${maskCode(item.temsis)}`).join('、'),
+  );
 }
 
 /**
@@ -889,6 +913,9 @@ async function runEkgFlow(session, monthRange, options) {
   const appeals = incomplete
     ? null
     : await applyAppealSheet(denominatorCases, monthRange, excludedCases);
+  /** 分隊有申訴、不論人工判定填什麼都會算進分子的案件（人工判定清單要標出來）。 */
+  const appealedTemsis = appealedCaseTemsis(appeals?.results);
+  printAppealOverrides(verifyOutcomes, appealedTemsis);
 
   // 申訴補進來、系統查不到的那些案件，也要列進「有處置未勾選清冊」提醒補勾。
   const appealRows = (appeals?.results ?? [])
@@ -925,6 +952,7 @@ async function runEkgFlow(session, monthRange, options) {
         buildReviewRows(verifyOutcomes, VERDICT.unknown, countsAsNumerator),
         reviewDecisions.rows,
         reviewDecisions.decisions,
+        appealedTemsis,
       ),
       monthRange,
     );

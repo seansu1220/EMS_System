@@ -21,6 +21,7 @@ import { maskCode } from './sheetFields.mjs';
 import { VERDICT, countsAsNumerator } from './ekgVerify.mjs';
 import { DECISION, REVIEW_COLUMN } from './ekgReview.mjs';
 import { MEDIA_KIND } from './ekgMedia.mjs';
+import { appealedCaseTemsis } from './ekgAppeal.mjs';
 import { EKG } from './config.mjs';
 
 /** 申訴表 TEMSIS 的正確長度（寫在報告上請人補齊時要講出數字）。 */
@@ -73,6 +74,27 @@ const unreadableMedia = (outcome) =>
   (outcome?.mediaReviews ?? []).filter((item) => item.kind !== MEDIA_KIND.twelveLead);
 
 /**
+ * 這一件**最後**算不算、為什麼（純函式，2026-12-02 加），給各段落的「目前結果」欄用。
+ *
+ * 舊版各段落只看程式的判定，於是使用者填完人工判定、分隊也申訴了，
+ * 報告還寫「這些不計入分子」「有 2 件案子要你看」（2026-11 實跑）。
+ * 順序與實際套用的順序一致：申訴最後套、會蓋掉人工判定，因此先看申訴。
+ *
+ * @param {import('./ekgVerify.mjs').VerifyOutcome} outcome
+ * @param {Set<string>} appealedTemsis `ekgAppeal.appealedCaseTemsis` 的輸出
+ * @returns {string}
+ */
+function finalResultOf(outcome, appealedTemsis) {
+  if (appealedTemsis.has(outcome.temsis)) return '分隊有申訴，已依申訴計入';
+  if (outcome.manual?.decision === DECISION.count) return `你填「${DECISION.count}」，已計入`;
+  if (outcome.manual?.decision === DECISION.skip) return `你填「${DECISION.skip}」，不計入`;
+  return countsAsNumerator(outcome) ? '已計入' : '還沒填，不計入';
+}
+
+/** 這一件還要不要使用者動手：沒填人工判定、也沒有申訴。 */
+const stillNeedsYou = (outcome, appealedTemsis) => !outcome.manual && !appealedTemsis.has(outcome.temsis);
+
+/**
  * 組出「要你確認的事」。**這是整份報告最重要的一段**，因此每一項都要寫成
  * 「發生什麼事 → 你要做什麼」，不能只丟一個數字。
  *
@@ -80,6 +102,7 @@ const unreadableMedia = (outcome) =>
  */
 function buildTodoList(outcomes, appeals) {
   const todo = [];
+  const appealedTemsis = appealedCaseTemsis(appeals?.results);
 
   /**
    * ⚠ 「要你看的」**只講一條、而且用件數講**（2026-10-10 改）。
@@ -92,9 +115,10 @@ function buildTodoList(outcomes, appeals) {
    * 因此改成：以**人工判定清單的件數**為主（那是他要動手的單位），
    * 檔案數只當補充說明。
    */
-  const needsReview = outcomes.filter(
-    (item) => item.verdict === VERDICT.unknown || unreadableMedia(item).length > 0,
-  );
+  // 已經算進分子的不列（判不出內容的檔案看了也不改變數字，人工判定清單也不列它們）；
+  // 填過人工判定或分隊有申訴的也不列：最後算不算已經定了（2026-12-02 改）。
+  const needsReview = outcomes.filter((item) => stillNeedsYou(item, appealedTemsis)
+    && (item.verdict === VERDICT.unknown || (unreadableMedia(item).length > 0 && !countsAsNumerator(item))));
   if (needsReview.length > 0) {
     const pending = needsReview.filter((item) => item.verdict === VERDICT.unknown).length;
     const mediaFiles = needsReview.reduce((total, item) => total + unreadableMedia(item).length, 0);
@@ -104,7 +128,7 @@ function buildTodoList(outcomes, appeals) {
     todo.push(
       `**有 ${needsReview.length} 件案子要你看**（${parts.join('；')}），目前都不計入分子。`
         + '請開這個資料夾裡的「心電圖-人工判定」那份——**要你動手的就只有那一個檔案**，'
-        + `裡面正好 ${needsReview.length} 列。點「檔案連結」欄看原始檔案，`
+        + '「處理狀態」寫「★ 還沒填」的就是。點「要看的檔案（已下載）」欄看原始檔案，'
         + `在「${REVIEW_COLUMN}」欄填「${DECISION.count}」或「${DECISION.skip}」，`
         + '存檔後再跑一次這個月，程式就會照你的判定重算。',
     );
@@ -247,7 +271,7 @@ function buildRemarkSection(outcomes, appeals) {
  * ⚠ 這裡**不寫檔案下載網址**：那串網址帶著案件資料夾編號，
  * 而這份報告是拿來快速看狀況的。要點開看請開 Excel 那份（同樣在 out/internal/）。
  */
-function buildMediaSection(outcomes) {
+function buildMediaSection(outcomes, appealedTemsis) {
   const reviews = outcomes.flatMap((item) =>
     unreadableMedia(item).map((review) => ({ item, review })));
   if (reviews.length === 0) return [];
@@ -258,13 +282,14 @@ function buildMediaSection(outcomes) {
     `共 ${reviews.length} 個檔案。有人把 12 導程心電圖用「案件影音」這個類型傳上去，`
       + '程式會把檔案抓回來判讀內容；**照片（jpg／png）讀不出來，一律不猜**，列在這裡請你自己看。',
     '',
-    '| 分隊 | 案件日期 | TEMSIS | 上傳時間 | 傳的時候到院了沒 | 為什麼判不出來 |',
-    '| --- | --- | --- | --- | --- | --- |',
+    '| 分隊 | 案件日期 | TEMSIS | 上傳時間 | 傳的時候到院了沒 | 為什麼判不出來 | 目前結果 |',
+    '| --- | --- | --- | --- | --- | --- | --- |',
   ];
   for (const { item, review } of reviews) {
     lines.push(
       `| ${item.squad} | ${item.caseDate ?? '(讀不到)'} | ${maskCode(item.temsis)}`
-        + ` | ${review.uploadTime || '(讀不到)'} | ${review.timing} | ${review.why} |`,
+        + ` | ${review.uploadTime || '(讀不到)'} | ${review.timing} | ${review.why}`
+        + ` | ${finalResultOf(item, appealedTemsis)} |`,
     );
   }
   lines.push(
@@ -283,7 +308,7 @@ function buildMediaSection(outcomes) {
  * 這一段是「程式已經判了、而且已經算進分子，但它是從像素猜的，請你確認沒猜錯」。
  * 混在一起的話，使用者不知道哪些已經影響了數字。
  */
-function buildMediaConfirmedSection(outcomes) {
+function buildMediaConfirmedSection(outcomes, appealedTemsis) {
   const confirmed = outcomes.flatMap((item) =>
     (item.mediaReviews ?? [])
       .filter((review) => review.kind === MEDIA_KIND.twelveLead)
@@ -296,13 +321,14 @@ function buildMediaConfirmedSection(outcomes) {
     `共 ${confirmed.length} 個檔案。這些是程式**從照片的像素裡認出導程名稱**才判成 12 導程的，`
       + '確定性不如「檔案類型欄明寫 12導程」。判錯會直接影響分子，所以列出來讓你確認。',
     '',
-    '| 分隊 | 案件日期 | TEMSIS | 上傳時間 | 傳的時候到院了沒 | 辨識到什麼 | 該列備註 |',
-    '| --- | --- | --- | --- | --- | --- | --- |',
+    '| 分隊 | 案件日期 | TEMSIS | 上傳時間 | 傳的時候到院了沒 | 辨識到什麼 | 該列備註 | 目前結果 |',
+    '| --- | --- | --- | --- | --- | --- | --- | --- |',
   ];
   for (const { item, review } of confirmed) {
     lines.push(
       `| ${item.squad} | ${item.caseDate ?? '(讀不到)'} | ${maskCode(item.temsis)}`
-        + ` | ${review.uploadTime || '(讀不到)'} | ${review.timing} | ${review.why} | ${review.remark || '(空白)'} |`,
+        + ` | ${review.uploadTime || '(讀不到)'} | ${review.timing} | ${review.why} | ${review.remark || '(空白)'}`
+        + ` | ${finalResultOf(item, appealedTemsis)} |`,
     );
   }
   lines.push(
@@ -317,21 +343,23 @@ function buildMediaConfirmedSection(outcomes) {
 }
 
 /** 判定不出來的那幾件，逐件列出來（這是使用者最常要追的）。 */
-function buildPendingSection(outcomes) {
+function buildPendingSection(outcomes, appealedTemsis) {
   const pending = outcomes.filter((item) => item.verdict === VERDICT.unknown);
   if (pending.length === 0) return [];
 
   const lines = [
     '## 判定不出來的案件',
     '',
-    '這些**不計入分子**。要逐案核對請開「心電圖-人工判定」那份（有完整 TEMSIS 與檔案連結）。',
+    '程式自己判不出來；**還沒填人工判定、分隊也沒申訴的不計入分子**，每一件最後算不算看「目前結果」欄。'
+      + '要逐案核對請開「心電圖-人工判定」那份（有完整 TEMSIS 與檔案連結）。',
     '',
-    '| 分隊 | 案件日期 | TEMSIS | 原因 |',
-    '| --- | --- | --- | --- |',
+    '| 分隊 | 案件日期 | TEMSIS | 原因 | 目前結果 |',
+    '| --- | --- | --- | --- | --- |',
   ];
   for (const item of pending) {
     lines.push(
-      `| ${item.squad} | ${item.caseDate ?? '(讀不到)'} | ${maskCode(item.temsis)} | ${item.reason} |`,
+      `| ${item.squad} | ${item.caseDate ?? '(讀不到)'} | ${maskCode(item.temsis)} | ${item.reason}`
+        + ` | ${finalResultOf(item, appealedTemsis)} |`,
     );
   }
   lines.push('');
@@ -363,6 +391,10 @@ export async function writeRunSummary(input) {
   const verdicts = countVerdicts(outcomes);
   const manualCounted = outcomes.filter((item) => item.manual?.decision === DECISION.count).length;
   const manualSkipped = outcomes.filter((item) => item.manual?.decision === DECISION.skip).length;
+  const appealedTemsis = appealedCaseTemsis(appeals?.results);
+  // 填「不算」、卻因為分隊有申訴而仍然算進分子的（申訴優先，使用者 2026-12-02 決定）。
+  const skippedButAppealed = outcomes.filter((item) => item.manual?.decision === DECISION.skip
+    && appealedTemsis.has(item.temsis)).length;
   const todo = buildTodoList(outcomes, appeals);
 
   const lines = [
@@ -401,7 +433,11 @@ export async function writeRunSummary(input) {
       ? [
         `其中 **${manualCounted + manualSkipped} 件是依你在人工判定清單上填的結果**`
           + `（「${DECISION.count}」${manualCounted} 件、「${DECISION.skip}」${manualSkipped} 件）。`
-          + '人工判定會蓋掉程式的判定，逐案判定表的「依據」欄看得到是哪幾件。',
+          + '人工判定會蓋掉程式的判定，逐案判定表的「依據」欄看得到是哪幾件。'
+          + (skippedButAppealed > 0
+            ? `**但「${DECISION.skip}」的其中 ${skippedButAppealed} 件分隊有提報申訴，依「申訴優先」仍算進分子**`
+              + '（見下方「分隊申訴表」）。'
+            : ''),
         '',
       ]
       : []),
@@ -418,10 +454,10 @@ export async function writeRunSummary(input) {
   lines.push(
     ...buildExcludedSection(input.excluded),
     ...buildRemarkSection(outcomes, appeals),
-    ...buildMediaSection(outcomes),
-    ...buildMediaConfirmedSection(outcomes),
+    ...buildMediaSection(outcomes, appealedTemsis),
+    ...buildMediaConfirmedSection(outcomes, appealedTemsis),
     ...buildAppealSection(appeals),
-    ...buildPendingSection(outcomes),
+    ...buildPendingSection(outcomes, appealedTemsis),
     '## 這次產出的檔案',
     '',
     ...input.files.map((file) => `- ${file}`),

@@ -14,6 +14,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  appealedCaseTemsis,
   normalizeSheetDateTime,
   squadFromCarNumber,
   parseAppeals,
@@ -381,4 +382,30 @@ test('沒傳已排除清單時，行為與從前完全相同', () => {
   };
   const [result] = matchAppeals([appeal], []);
   assert.equal(result.outcome, '新增案件');
+});
+
+test('配對到系統案件時帶出系統的 TEMSIS——後備比對配到的，表上的編號本來就對不上', () => {
+  // 2026-12-02 加：人工判定清單要靠它標出「分隊有申訴」的那幾列。
+  // 用表上的編號的話，17 碼那種永遠對不回清單上的案件。
+  const { appeals } = parseAppeals(sheet(
+    ['1', '20260719101003121', '2026/07/19 12:07', '平鎮91', '平鎮區中豐路山頂段50號', ''],
+    ['2', CODE_已計入, '2026/07/06 12:28', '平鎮91', '平鎮區環南路二段100號', ''],
+    ['3', '2026072510100311111199', '2026/07/25 09:00', '龍岡91', '中壢區龍東路1號', ''],
+  ), MONTH);
+  const results = matchAppeals(appeals, CASES);
+  assert.equal(results[0].caseTemsis, CODE_到院後, '補進分子：帶系統那件的編號，不是表上的 17 碼');
+  assert.equal(results[1].caseTemsis, CODE_已計入);
+  assert.equal(results[2].caseTemsis, undefined, '新增案件沒有對應的系統案件');
+});
+
+test('「會依申訴算進分子」只認已計入與補進分子，新增案件、無法處理都不算', () => {
+  const set = appealedCaseTemsis([
+    { outcome: '補進分子', caseTemsis: 'T-1' },
+    { outcome: '已計入', caseTemsis: 'T-2' },
+    { outcome: '新增案件', caseTemsis: undefined },
+    { outcome: '無法處理', caseTemsis: undefined },
+    { outcome: '已排除', caseTemsis: undefined },
+  ]);
+  assert.deepEqual([...set].sort(), ['T-1', 'T-2']);
+  assert.equal(appealedCaseTemsis(null).size, 0, '沒有申訴表時回空的，不可以丟錯');
 });

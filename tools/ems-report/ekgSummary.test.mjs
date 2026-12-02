@@ -95,6 +95,39 @@ test('判定不出來的要寫成「怎麼了 → 你要做什麼」，並逐件
   assert.ok(!text.includes('2026070510100322073401'), '摘要不寫完整 TEMSIS');
 });
 
+test('填過人工判定或分隊有申訴的，不再列成待辦，逐件明細寫出最後算不算', async () => {
+  // 2026-12-02 加。2026-11 實跑：使用者三件都填完了、其中一件分隊還有申訴，
+  // 報告卻寫「有 2 件案子要你看……目前都不計入分子」。
+  const unknown = (temsis, extra = {}) => ({
+    temsis, squad: '八德分隊', verdict: VERDICT.unknown, reason: '判不出來',
+    caseDate: '2026/07/05 22:07:34', arrival: null, upload: null, ...extra,
+  });
+  const text = await render({
+    outcomes: [
+      unknown('2026070510100322070001', { manual: { decision: '算', note: '' } }),
+      unknown('2026070510100322070002', { squad: '青埔分隊', manual: { decision: '不算', note: '' } }),
+    ],
+    appeals: {
+      numerator: new Map([['青埔分隊', 1]]),
+      denominator: new Map(),
+      missingProcedure: new Map(),
+      results: [{
+        appeal: { squad: '青埔分隊', caseDate: '2026/07/05', temsis: '2026070510100322070002' },
+        outcome: '補進分子',
+        matchedBy: 'TEMSIS',
+        squad: '青埔分隊',
+        caseTemsis: '2026070510100322070002',
+        reason: '原本沒有 12 導程可查核，依申訴改列為到院前傳出',
+      }],
+      skipped: { example: 1, outOfRange: 0, noDate: [] },
+    },
+  });
+  assert.doesNotMatch(text, /件案子要你看/, '兩件都處理完了，不該再叫他看');
+  assert.match(text, /\*\*但「不算」的其中 1 件分隊有提報申訴，依「申訴優先」仍算進分子\*\*/);
+  assert.match(text, /\*+0001 \| 判不出來 \| 你填「算」，已計入 \|/);
+  assert.match(text, /\*+0002 \| 判不出來 \| 分隊有申訴，已依申訴計入 \|/);
+});
+
 test('三項調整都要列出來，少列清冊會讓人以為程式沒處理', async () => {
   const text = await render({
     appeals: {
