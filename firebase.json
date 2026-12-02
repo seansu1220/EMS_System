@@ -21,6 +21,13 @@
         ]
       },
       {
+        "comment": "網頁路由（/、/unlock 這類沒有副檔名的網址）實際回的也是 index.html，但上一條只認得 /index.html 這個字面網址，所以要另外設。少了這條時預設快取一小時，部署後瀏覽器還會載入舊版（2026-12-02 未結案清單下載到舊格式）",
+        "regex": "^[^.]*$",
+        "headers": [
+          { "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }
+        ]
+      },
+      {
         "comment": "帶內容雜湊的靜態資產可長期快取（檔名改變即視為新檔，不會抓到舊的）",
         "source": "**/*.@(js|css|woff2|woff|ttf|png|jpg|jpeg|gif|svg|webp|ico)",
         "headers": [
