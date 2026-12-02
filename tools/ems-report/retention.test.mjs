@@ -113,18 +113,30 @@ test('最近幾個月可以由別處的檔名決定（三處合起來算）', ()
   assert.deepEqual(expired.sort(), reportFiles.sort());
 });
 
-test('out/report 不再有新檔進來時，舊檔照樣會隨月報表資料夾的月份被清掉', async (context) => {
+/**
+ * 把所有會被清理的資料夾都指到暫存夾（跑完還原、刪掉）。
+ * ⚠ 一個都不能漏：漏掉的那處會去清使用者**真正的**資料夾（例如捷徑底下的二級交通事故）。
+ */
+async function withTemporaryDirs(context) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'ems-retention-'));
-  const original = { outDir: PATHS.outDir, reportDir: PATHS.reportDir, internalDir: PATHS.internalDir };
+  const keys = ['outDir', 'reportDir', 'internalDir', 'monthlyDir', 'trafficDir'];
+  const original = Object.fromEntries(keys.map((key) => [key, PATHS[key]]));
   Object.assign(PATHS, {
-    outDir: root,
-    reportDir: path.join(root, 'report'),
-    internalDir: path.join(root, 'internal'),
+    outDir: path.join(root, 'out'),
+    reportDir: path.join(root, 'out', 'report'),
+    internalDir: path.join(root, 'out', 'internal'),
+    monthlyDir: path.join(root, '月度報表'),
+    trafficDir: path.join(root, '二級以上因交通事故救護案件'),
   });
   context.after(async () => {
     Object.assign(PATHS, original);
     await fs.rm(root, { recursive: true, force: true }).catch(() => {});
   });
+  return root;
+}
+
+test('out/report 不再有新檔進來時，舊檔照樣會隨月報表資料夾的月份被清掉', async (context) => {
+  await withTemporaryDirs(context);
 
   await fs.mkdir(PATHS.reportDir, { recursive: true });
   await fs.mkdir(PATHS.internalDir, { recursive: true });
@@ -133,13 +145,33 @@ test('out/report 不再有新檔進來時，舊檔照樣會隨月報表資料夾
   }
   await fs.writeFile(path.join(PATHS.internalDir, '心電圖逐案判定-2026-08.xlsx'), '');
   for (const month of ['2026-07', '2026-09', '2026-10', '2026-11']) {
-    await fs.mkdir(path.join(root, `${month}-月報表`, '可發給分隊'), { recursive: true });
+    await fs.mkdir(path.join(PATHS.monthlyDir, `${month}-月報表`, '可發給分隊'), { recursive: true });
   }
 
   await pruneOldOutputs(3);
 
   assert.deepEqual(await fs.readdir(PATHS.reportDir), ['月度報表怎麼跑.md']);
   assert.deepEqual(await fs.readdir(PATHS.internalDir), []);
-  const folders = (await fs.readdir(root)).filter((name) => name.endsWith('月報表')).sort();
+  const folders = (await fs.readdir(PATHS.monthlyDir)).filter((name) => name.endsWith('月報表')).sort();
   assert.deepEqual(folders, ['2026-09-月報表', '2026-10-月報表', '2026-11-月報表']);
+});
+
+test('二級交通事故資料夾：過期的來文格式清掉，捷徑與使用者自己的範本不動', async (context) => {
+  // 2026-12-02 起來文格式產在 捷徑/二級以上因交通事故救護案件/，跟 .bat 和使用者放的範本同一層。
+  await withTemporaryDirs(context);
+  await fs.mkdir(PATHS.trafficDir, { recursive: true });
+  const userFiles = ['產出來文格式.bat', '來文格式.xlsx', '匯出格式.xlsx'];
+  for (const name of [...userFiles, '2026-07-二級以上因交通事故救護案件.xlsx', '2026-11-二級以上因交通事故救護案件.xlsx']) {
+    await fs.writeFile(path.join(PATHS.trafficDir, name), '');
+  }
+  for (const month of ['2026-09', '2026-10']) {
+    await fs.mkdir(path.join(PATHS.monthlyDir, `${month}-月報表`), { recursive: true });
+  }
+
+  await pruneOldOutputs(3);
+
+  assert.deepEqual(
+    (await fs.readdir(PATHS.trafficDir)).sort(),
+    [...userFiles, '2026-11-二級以上因交通事故救護案件.xlsx'].sort(),
+  );
 });

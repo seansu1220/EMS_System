@@ -1,11 +1,12 @@
 @echo off
-cd /d "%~dp0.."
+cd /d "%~dp0..\.."
 title EMS Open Cases Summary (read only)
 
 rem NOTE: keep this file pure ASCII. The console runs in a DBCS code page,
 rem where non-ASCII bytes swallow the following characters and break parsing.
 rem
 rem READ ONLY: this never changes anything in the ambulance system.
+rem The report is written into this same folder (2026-12-02).
 
 where npm >nul 2>nul
 if errorlevel 1 (
@@ -44,7 +45,7 @@ echo   Closed this window by mistake? Run it again
 echo   within 12 hours with the SAME dates and it
 echo   continues where it stopped.
 echo.
-echo   Result: tools\ems-report\out\internal\
+echo   Result: THIS folder.
 echo   Log:    tools\ems-report\out\last-run.log
 echo.
 echo   KEEP THIS WINDOW OPEN until it finishes.
@@ -54,5 +55,6 @@ echo.
 call npm run tool:ems -- open-cases %*
 
 echo.
+start "" "%~dp0."
 echo Press any key to close this window.
 pause >nul

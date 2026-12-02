@@ -86,22 +86,30 @@ export function parseDecision(text) {
  * 混進任何一個子資料夾都會被忽略。
  */
 export function reviewFilePath(monthRange) {
+  // 2026-12-02 起月報表資料夾在「捷徑\月度報表\」底下（`PATHS.monthlyDir`，見 `bundle.mjs`）。
   return path.join(
-    PATHS.outDir,
+    PATHS.monthlyDir,
     bundleFolderName(monthRange),
     monthlyFileName(monthRange, REVIEW.prefix, 'xlsx'),
   );
 }
 
 /**
- * 2026-10-10 以前的位置。
+ * 以前放過的位置（新到舊）：
+ *   1. 2026-12-02 以前：`out/{YYYY-MM}-月報表/`（月報表資料夾還在 `out/` 底下時）
+ *   2. 2026-10-10 以前：`out/internal/`
  *
  * ⚠ **非讀它不可**：使用者可能已經在舊位置那一份填好判定了，
  *   換了位置就直接當成沒填的話，他的工等於白做（而且畫面上看不出來）。
  *   讀到舊檔之後，下一次寫檔會寫到新位置、並把舊檔刪掉（自然搬家）。
+ *   第 1 個平常由 `outputMigration.mjs` 整包搬走，這裡是搬不動時（例如 Excel 開著）的保險。
  */
-function legacyReviewFilePath(monthRange) {
-  return path.join(PATHS.internalDir, monthlyFileName(monthRange, REVIEW.prefix, 'xlsx'));
+function legacyReviewFilePaths(monthRange) {
+  const fileName = monthlyFileName(monthRange, REVIEW.prefix, 'xlsx');
+  return [
+    path.join(PATHS.outDir, bundleFolderName(monthRange), fileName),
+    path.join(PATHS.internalDir, fileName),
+  ];
 }
 
 /**
@@ -123,7 +131,7 @@ function legacyReviewFilePath(monthRange) {
  *     （實跑看過同仁拿患者姓名當檔名）
  */
 export function reviewPhotoDir(monthRange) {
-  return path.join(PATHS.outDir, bundleFolderName(monthRange), PHOTO_FOLDER);
+  return path.join(PATHS.monthlyDir, bundleFolderName(monthRange), PHOTO_FOLDER);
 }
 
 /** 放下載檔案的子資料夾名稱。 */
@@ -240,7 +248,7 @@ export async function removeEmptyReviewPhotos(monthRange, photoSizes) {
 
 /** 實際讀得到的那一份：新位置優先，沒有才回舊位置。 */
 async function existingReviewFilePath(monthRange) {
-  for (const candidate of [reviewFilePath(monthRange), legacyReviewFilePath(monthRange)]) {
+  for (const candidate of [reviewFilePath(monthRange), ...legacyReviewFilePaths(monthRange)]) {
     if (await fs.access(candidate).then(() => true).catch(() => false)) return candidate;
   }
   return null;
@@ -587,8 +595,9 @@ export async function writeReviewList(rows, monthRange) {
 
   // 寫到新位置成功之後才把舊位置那一份刪掉（自然搬家）。
   // 順序反了的話，寫檔失敗就會連使用者填過的判定一起弄丟。
-  const legacy = legacyReviewFilePath(monthRange);
-  if (legacy !== filePath) await fs.rm(legacy, { force: true }).catch(() => {});
+  for (const legacy of legacyReviewFilePaths(monthRange)) {
+    if (legacy !== filePath) await fs.rm(legacy, { force: true }).catch(() => {});
+  }
 
   log.ok(
     `人工判定清單已寫出：${path.relative(process.cwd(), filePath)}`

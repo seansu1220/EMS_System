@@ -127,6 +127,7 @@ import { writeRunSummary } from './ekgSummary.mjs';
 import { bundleMonthlyOutputs } from './bundle.mjs';
 import { writeGuidePdfs } from './guidePdf.mjs';
 import { pruneOldOutputs, removeLegacyTwins } from './retention.mjs';
+import { assertMigrated, migrateLegacyOutputs } from './outputMigration.mjs';
 import { monthlyFileName } from './fileNames.mjs';
 import {
   SQUAD_COLUMN_CANDIDATES,
@@ -153,8 +154,14 @@ import {
 import { log, closePrompt, enableLiveLog, prompt, writeLogFile } from './logger.mjs';
 import { maskCode } from './sheetFields.mjs';
 
-/** 操作備忘的檔名（原始檔在 `tools/ems-report/`，執行時複製到 `out/report/`）。 */
+/** 操作備忘的檔名（原始檔在 `tools/ems-report/`，執行時複製到 `捷徑/月度報表/`）。 */
 const HOW_TO_FILE_NAME = '月度報表怎麼跑.md';
+
+/**
+ * 月度報表系列的指令：會複製操作備忘、讀回或寫進 `捷徑/月度報表/` 底下的月報表資料夾。
+ * （二級交通事故 `traffic` 有自己的資料夾，不在這裡。）
+ */
+const MONTHLY_COMMANDS = ['run', 'ekg', 'monthly'];
 
 /** 可用的指令。 */
 const COMMANDS = [
@@ -320,15 +327,15 @@ async function writeUnalertedCases(cases, auditRows, monthRange) {
  *
  * 使用者 2026-09-08 要求：想不起來月度報表怎麼跑時，要能**直接在放報表的資料夾裡點開**，
  * 不必先想起專案在哪。原始檔留在 `tools/ems-report/`（進版控、多台電腦同步得到），
- * 每次執行覆蓋一份到 `out/report/`，兩邊內容一定一致。
+ * 每次執行覆蓋一份到月度報表資料夾（2026-12-02 起是 `捷徑/月度報表/`，跟捷徑放一起），兩邊內容一定一致。
  *
  * 複製失敗只警告：這只是備忘，不值得讓整個月的報表因此做不出來。
  */
 async function copyHowToFile() {
   const source = path.join(PATHS.toolDir, HOW_TO_FILE_NAME);
-  const target = path.join(PATHS.reportDir, HOW_TO_FILE_NAME);
+  const target = path.join(PATHS.monthlyDir, HOW_TO_FILE_NAME);
   try {
-    await fs.mkdir(PATHS.reportDir, { recursive: true });
+    await fs.mkdir(PATHS.monthlyDir, { recursive: true });
     await fs.copyFile(source, target);
   } catch (error) {
     log.warn(`操作備忘複製失敗（不影響報表）：${error instanceof Error ? error.message : String(error)}`);
@@ -979,7 +986,7 @@ async function runEkgFlow(session, monthRange, options) {
   }
   if (reviewListPath) {
     produced.push(
-      `out/internal/${path.basename(reviewListPath)}`
+      `${path.relative(process.cwd(), reviewListPath)}`
         + `（**程式判不出來的，要你看完在「${REVIEW_COLUMN}」欄填「${DECISION.count}」或「${DECISION.skip}」**，`
         + '填完存檔再跑一次這個月就會照你的判定算）',
     );
@@ -1668,6 +1675,12 @@ async function main() {
   const options = parseArgs(process.argv);
   log.step(`救護紀錄表查詢工具｜指令：${options.command}`);
 
+  // 舊位置（out/ 底下）的產出先搬進各功能資料夾（2026-12-02 起一個功能一個資料夾，見 outputMigration.mjs）。
+  // 每台電腦的 out/ 各自不同，所以每次都檢查；沒東西要搬時只是讀幾個資料夾。
+  const migration = await migrateLegacyOutputs();
+  // 月報表會讀回上次的人工判定、也會把產出收進同一個月的資料夾：舊的沒搬成就先停，不然填過的會被當成沒填。
+  if (MONTHLY_COMMANDS.includes(options.command)) assertMigrated(migration, ['monthly']);
+
   if (options.command === 'unlock') {
     await runUnlockCommand(options);
     return;
@@ -1719,7 +1732,7 @@ async function main() {
 
   log.info(`查詢期間：${monthRange.start} ~ ${monthRange.end}（${monthRange.label}）`);
   // 先複製操作備忘：登入失敗或查詢中斷時，資料夾裡至少有一份看得到怎麼重跑。
-  if (['run', 'ekg', 'traffic', 'monthly'].includes(options.command)) await copyHowToFile();
+  if (MONTHLY_COMMANDS.includes(options.command)) await copyHowToFile();
   await withSession(async (session) => {
     if (options.command === 'probe') {
       await (options.manual
@@ -1749,6 +1762,14 @@ async function main() {
     }
     await runReportFlow(session, monthRange, options.keepRaw);
   }, { freshLogin: options.freshLogin });
+
+  // 只跑預警那份（救護預警統計.bat）也收進這個月的月報表資料夾，跟月度報表輸出放同一處（2026-12-02）。
+  // 心電圖單跑（`ekg`）不收：那支多半是 `--limit=5` 試跑，不是正式報表，不該混進正式那一包。
+  if (options.command === 'run') {
+    await bundleMonthlyOutputs(monthRange).catch((error) => {
+      log.warn(`收進月報表資料夾時出錯（原檔都還在 out/report 與 out/internal）：${error instanceof Error ? error.message : String(error)}`);
+    });
+  }
 
   // 報表都產好了才清舊檔。清理失敗不該影響已經完成的產出，因此不讓它往外拋。
   if (['run', 'ekg', 'traffic', 'monthly'].includes(options.command)) {
@@ -1797,7 +1818,6 @@ async function runMonthlyFlow(session, monthRange, options) {
     if (failed) log.warn(`${step.name}：失敗（${failed.error instanceof Error ? failed.error.message : failed.error}）`);
     else log.ok(`${step.name}：完成`);
   }
-  log.info(`報表位置：${path.relative(process.cwd(), PATHS.reportDir)}`);
 
   // 篩選說明 PDF 跟著這個月的報表一起放進「可發給分隊」（使用者 2026-10-12 要求）。
   // 兩份都失敗就不印：只有說明的資料夾會讓人以為報表跑成功了。

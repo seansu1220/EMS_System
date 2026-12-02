@@ -1,6 +1,13 @@
 @echo off
-cd /d "%~dp0.."
+cd /d "%~dp0..\.."
 title EMS Monthly Reports
+
+rem NOTE: keep this file pure ASCII. The console runs in a DBCS code page,
+rem where non-ASCII bytes swallow the following characters and break parsing.
+rem
+rem This shortcut has its own folder (2026-12-02): the reports are written
+rem into this same folder, one sub-folder per month, so the shortcut and its
+rem results stay together.
 
 rem Check npm availability
 where npm >nul 2>nul
@@ -46,6 +53,8 @@ echo   Progress is saved after each case, so you can
 echo   close the window and run it again later - it
 echo   will continue from where it stopped.
 echo.
+echo   Result: THIS folder, one sub-folder per month.
+echo.
 echo   KEEP THIS WINDOW OPEN until it finishes.
 echo ==================================================
 echo.
@@ -68,13 +77,14 @@ echo.
 echo ==================================================
 echo   Finished. What to do next:
 echo.
-echo   The folder that just opened holds the review
-echo   list for this month - the summary above printed
-echo   its exact file name. Open it, fill in the
+echo   The folder that just opened is the folder of
+echo   this shortcut. Open the sub-folder of the month.
+echo   If it has a review list (the summary above
+echo   printed its exact file name), fill in the
 echo   "your decision" column, save, then run this
 echo   shortcut again for the SAME month.
 echo ==================================================
 echo.
-start "" "tools\ems-report\out\internal"
+start "" "%~dp0."
 echo Press any key to close this window.
 pause >nul

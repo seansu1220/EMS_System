@@ -9,8 +9,8 @@
  *   3. 各張紀錄表：案件內部讀到的每一列（項次／日期／車輛／分隊／狀態），供回頭核對統整
  *   4. 讀取失敗：查不到案號、進不了案件的，逐筆寫原因（沒有失敗就不建這一頁）
  *
- * ⚠ 個資：含完整 TEMSIS 與派遣案號（回系統查案件非用不可），因此只落在 `out/internal/`，
- *   不含病患姓名等欄位；終端機一律只印末 4 碼。
+ * ⚠ 個資：含完整 TEMSIS 與派遣案號（回系統查案件非用不可），因此只落在本機、不上雲
+ *   （2026-12-02 起是 `捷徑/未結案案件統整/`，已 gitignore），不含病患姓名等欄位；終端機一律只印末 4 碼。
  */
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -162,8 +162,9 @@ export function buildOpenCaseWorkbook(result, range) {
  * @returns {Promise<string>} 檔案路徑
  */
 export async function writeOpenCaseReport(result, range) {
-  await fs.mkdir(PATHS.internalDir, { recursive: true });
-  const filePath = path.join(PATHS.internalDir, `${range.label}-${OPEN_CASES.reportName}.xlsx`);
+  // 2026-12-02 起放在這個功能自己的資料夾（`捷徑/未結案案件統整/`，跟捷徑放一起）；進度檔仍在 out/internal/。
+  await fs.mkdir(PATHS.openCasesDir, { recursive: true });
+  const filePath = path.join(PATHS.openCasesDir, `${range.label}-${OPEN_CASES.reportName}.xlsx`);
   try {
     await buildOpenCaseWorkbook(result, range).xlsx.writeFile(filePath);
   } catch (error) {

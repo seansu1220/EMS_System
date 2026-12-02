@@ -5,10 +5,10 @@ title Unlock Revision Report (last month by default)
 rem NOTE: keep this file pure ASCII. The console runs in a DBCS code page,
 rem where non-ASCII bytes swallow the following characters and break parsing.
 rem
-rem Read-only: lists every case unlocked in the period (by unlock time):
-rem cases not closed yet, and for closed cases what was changed
-rem (before -> after) plus the reason the requester entered.
-rem Output contains patient data and stays on this computer.
+rem Usually the web page button does this (the watch program on the EMS
+rem computer makes the report). Either way the report is written into this
+rem same folder, one sub-folder per period (2026-12-02).
+
 where npm >nul 2>nul
 if errorlevel 1 (
   echo [ERROR] Node.js / npm not found.
@@ -25,7 +25,8 @@ echo   ----------------------------------------
 echo   Press Enter twice for LAST MONTH,
 echo   or type a start / end date (2026-10-01).
 echo   No login to the EMS system is needed.
-echo   Report: tools\ems-report\out\internal\
+echo   Report: THIS folder, one sub-folder
+echo           per period.
 echo ============================================
 echo.
 
@@ -43,5 +44,6 @@ call npm run tool:ems -- revision-report %*
 
 :done
 echo.
+start "" "%~dp0."
 echo Press any key to close this window.
 pause >nul

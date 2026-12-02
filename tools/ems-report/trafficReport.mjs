@@ -8,7 +8,8 @@
  * 帶著一個檔案跑——可攜版少複製一個檔，範本被人移走或不小心改壞也不影響產出。
  * 來文改版時改設定即可。
  *
- * ⚠ 產出檔含姓名與身分證字號，落在 `out/internal/`（不能發給分隊的那一層，見 config）。
+ * ⚠ 產出檔含姓名與身分證字號。2026-12-02 起落在這個功能自己的資料夾 `PATHS.trafficDir`
+ *   （`捷徑/二級以上因交通事故救護案件/`，跟捷徑放一起；已 gitignore、不上雲、不進「可發給分隊」）。
  */
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -157,9 +158,9 @@ export function createReportWorkbook(table) {
 export async function writeTrafficCaseReport(table, monthRange) {
   const workbook = createReportWorkbook(table);
 
-  await fs.mkdir(PATHS.internalDir, { recursive: true });
+  await fs.mkdir(PATHS.trafficDir, { recursive: true });
   const filePath = path.join(
-    PATHS.internalDir,
+    PATHS.trafficDir,
     monthlyFileName(monthRange, TRAFFIC_CASE_REPORT.fileNamePrefix, 'xlsx'),
   );
   try {

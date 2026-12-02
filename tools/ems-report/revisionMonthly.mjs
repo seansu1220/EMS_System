@@ -29,12 +29,13 @@
  * 所以**不必登入救護系統**；申請事由不在追蹤清單裡，從雲端工單補讀（讀不到就註明）。
  *
  * 輸出（v1.57.0，使用者 2026-11-03：要用資料夾分類，看總表時才好對照原表）：每一批一個資料夾
- *   `out/internal/解鎖修改紀錄/{起日}至{迄日}/`
+ *   `捷徑/確認同仁修改救護紀錄表/{起日}至{迄日}/`（2026-12-02 起；以前在 `out/internal/解鎖修改紀錄/`，
+ *   由 `outputMigration.mjs` 搬過來——使用者要捷徑和產出放在同一個資料夾）
  *     解鎖修改紀錄_{起日}至{迄日}.xlsx   ← 總表；第一欄「編號」點下去就開那一件的原表資料夾
  *     已結案/{編號}_{TEMSIS}/解鎖前.pdf、結案後.pdf、差異說明.txt
  * 原表是從 `解鎖前後比對/` 複製過來的，整個資料夾搬走或交給別人看時，連結照樣點得開。
  *
- * ⚠ 個資：修改內容含病患姓名、身分證等**完整內容**，因此只寫在 `out/internal/解鎖修改紀錄/`，
+ * ⚠ 個資：修改內容含病患姓名、身分證等**完整內容**，因此只寫在本機（已 gitignore），
  *   **不上雲**（使用者選定只做電腦端完整版）；終端機一律只印末 4 碼與件數，
  *   回寫網頁的也只有檔名（只含日期）、批次名稱（只含日期）與件數。
  */
@@ -45,6 +46,7 @@ import { PATHS, UNLOCK } from './config.mjs';
 import { buildCustomRange } from './dateRange.mjs';
 import { buildListSheet } from './ekgLists.mjs';
 import { log } from './logger.mjs';
+import { assertMigrated, migrateLegacyOutputs } from './outputMigration.mjs';
 import {
   batchName,
   countNewlyListed,
@@ -744,6 +746,9 @@ function logReportOutcome({ kept, decisionCount, missing, added, name }) {
  */
 export async function writeRevisionReport(range, options = {}) {
   const config = UNLOCK.revision.monthlyReport;
+  // 舊位置（out/internal/解鎖修改紀錄/）的先搬過來：上次填的審核結果要從那份讀回來，搬不成就不產出。
+  // 監看（unlock-watch、值班監看）也走這裡，所以不能只靠 index.mjs 開頭那一次。
+  assertMigrated(await migrateLegacyOutputs({ features: ['revisionReport'] }), ['revisionReport']);
   await organizeRevisionFiles();
   const queue = options.queue ?? null;
   const tracker = await ensureRequestTimes(await loadTracker(TRACKER_FILE), queue);
@@ -755,7 +760,7 @@ export async function writeRevisionReport(range, options = {}) {
     + `還沒結案 ${open.length} 件不列，結案後再匯出這一批就補進來）`);
 
   const fileName = `${config.fileNamePrefix}_${name}.xlsx`;
-  const outputDir = path.join(PATHS.internalDir, config.dirName, name);
+  const outputDir = path.join(PATHS.revisionReportDir, name);
   const filePath = path.join(outputDir, fileName);
   // 先讀上次填的審核結果，再做其他事：讀不到就整個不產出，不會白跑一輪比對。
   const decisions = await readPreviousDecisions(filePath);
@@ -810,12 +815,11 @@ export async function handleRevisionReportRequest(queue) {
     const message = error instanceof Error ? error.message : String(error);
     log.warn(`解鎖修改紀錄沒有產出：${message}`);
     const busy = message.includes('正被其他程式開啟');
-    await saveRevisionReportResult(queue, {
-      ok: false,
-      errorMessage: busy
-        ? '同一批的報表正被 Excel 開著，請在救護科電腦關掉後再匯出一次'
-        : '產出失敗，原因請看救護科電腦的監看視窗',
-    });
+    const notMigrated = message.includes('outputMigration.assertMigrated');
+    let errorMessage = '產出失敗，原因請看救護科電腦的監看視窗';
+    if (busy) errorMessage = '同一批的報表正被 Excel 開著，請在救護科電腦關掉後再匯出一次';
+    else if (notMigrated) errorMessage = '舊位置的報表搬不進新資料夾（可能正被 Excel 開著），請在救護科電腦關掉後再匯出一次';
+    await saveRevisionReportResult(queue, { ok: false, errorMessage });
   }
   return true;
 }

@@ -28,6 +28,12 @@
  *
  * 人工判定清單放在最上層、不放進兩個子資料夾：它既不是給分隊的產出，
  * 也不是靜態紀錄，而是**要動手填的東西**，混進任何一個子資料夾都會被忽略。
+ *
+ * ## 包裝資料夾放在「捷徑\月度報表\」（2026-12-02 改）
+ *
+ * 原本放 `tools/ems-report/out/`，使用者要一個功能一個資料夾、捷徑和產出放一起
+ * （見 `config.mjs` 的 `FEATURE_ROOT`）。因此包裝資料夾改放 `PATHS.monthlyDir`，
+ * 跟「月度報表輸出.bat」在同一個資料夾裡。舊位置的包裝由 `outputMigration.mjs` 搬過來。
  */
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -52,6 +58,12 @@ const SUBFOLDERS = {
  */
 const EXCLUDED_PREFIXES = ['心電圖-人工判定', '心電圖查核進度'];
 
+/** 列出子資料夾裡的檔名（排序過）；資料夾不存在就是空的。 */
+async function listFolderFiles(directory) {
+  const entries = await fs.readdir(directory, { withFileTypes: true }).catch(() => []);
+  return entries.filter((entry) => entry.isFile()).map((entry) => entry.name).sort();
+}
+
 /** 這個檔名是不是「這個月份、而且該收進包裝」的產出。 */
 export function shouldBundle(fileName, monthLabel, excluded = EXCLUDED_PREFIXES) {
   if (monthOfOutputFile(fileName) !== monthLabel) return false;
@@ -65,7 +77,8 @@ export function shouldBundle(fileName, monthLabel, excluded = EXCLUDED_PREFIXES)
  * 這兩件是打開資料夾的人最需要先知道的。
  *
  * @param {import('./dateRange.mjs').MonthRange} monthRange
- * @param {{report: string[], internal: string[]}} copied 各子資料夾收了哪些檔案
+ * @param {{report: string[], internal: string[]}} copied 各子資料夾**現在有**哪些檔案
+ *   （不只這次搬進來的：先跑「救護預警統計」、再跑「月度報表輸出」時，前一次的也要列得出來）
  * @returns {string}
  */
 export function buildReadme(monthRange, copied) {
@@ -97,7 +110,7 @@ export function buildReadme(monthRange, copied) {
     '   1. 點開「檔案連結（點開看）」欄的網址，看原始檔案',
     `   2. 在「你的判定」欄填「算」或「不算」（有下拉選單）`,
     '   3. 存檔',
-    '   4. 再跑一次「月度報表輸出.bat」，月份輸入同一個月',
+    '   4. 再跑一次「月度報表輸出.bat」（就在外面這一層），月份輸入同一個月',
     '',
     '  程式會照你的判定重算，產出最終版本的數字。',
     '  這個資料夾裡沒有這個檔案，就代表這個月沒有要你看的案件。',
@@ -108,7 +121,7 @@ export function buildReadme(monthRange, copied) {
     '',
     '────────────────────────────────────────',
     '這一包就是這個月的全部產出，不會在別的地方留副本。',
-    '（例外：程式續跑用的進度檔留在 out/internal/，你不必理它。）',
+    '（例外：程式續跑用的進度檔留在 tools\\ems-report\\out\\internal\\，你不必理它。）',
     '這個資料夾與其他產出一樣保留三個月。',
     '',
   ].join('\r\n');
@@ -125,7 +138,7 @@ export function buildReadme(monthRange, copied) {
  *   一個檔案都沒收到時回傳 null（例如兩份報表都失敗）
  */
 export async function bundleMonthlyOutputs(monthRange) {
-  const folder = path.join(PATHS.outDir, bundleFolderName(monthRange));
+  const folder = path.join(PATHS.monthlyDir, bundleFolderName(monthRange));
   const sources = [
     { from: PATHS.reportDir, into: SUBFOLDERS.report, key: 'report' },
     { from: PATHS.internalDir, into: SUBFOLDERS.internal, key: 'internal' },
@@ -159,15 +172,20 @@ export async function bundleMonthlyOutputs(monthRange) {
   }
 
   await fs.mkdir(folder, { recursive: true });
-  await fs.writeFile(path.join(folder, '請先看我.txt'), buildReadme(monthRange, copied), 'utf8')
+  // 說明檔列的是資料夾裡**現在有的**，不只這次搬進來的（見 `buildReadme` 的參數說明）。
+  const present = {
+    report: await listFolderFiles(path.join(folder, SUBFOLDERS.report)),
+    internal: await listFolderFiles(path.join(folder, SUBFOLDERS.internal)),
+  };
+  await fs.writeFile(path.join(folder, '請先看我.txt'), buildReadme(monthRange, present), 'utf8')
     .catch((error) => {
       log.warn(`說明檔寫不出來（不影響已複製的報表）：${error instanceof Error ? error.message : String(error)}`);
     });
 
   log.step('這個月的產出已經收進一個資料夾');
   log.ok(`　${path.relative(process.cwd(), folder)}`);
-  log.info(`　├ ${SUBFOLDERS.report}：${copied.report.length} 個檔案（可以直接發出去）`);
-  log.info(`　└ ${SUBFOLDERS.internal}：${copied.internal.length} 個檔案（**不要發給分隊**）`);
+  log.info(`　├ ${SUBFOLDERS.report}：${present.report.length} 個檔案（可以直接發出去）`);
+  log.info(`　└ ${SUBFOLDERS.internal}：${present.internal.length} 個檔案（**不要發給分隊**）`);
   log.info('　資料夾裡的「請先看我.txt」寫了哪些能發，以及要填的是哪一個檔案。');
   return { folder, ...copied };
 }

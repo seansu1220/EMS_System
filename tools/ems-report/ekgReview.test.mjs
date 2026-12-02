@@ -169,10 +169,11 @@ test('整條來回：寫出去的檔案，填了判定之後讀得回來', async
   // 光測純函式證明不了「存檔之後真的讀得回來」——欄名對不上、標題列位置變了
   // 都只會在真的讀檔時才爆出來，而那時已經是使用者在用了。
   const temporary = await fs.mkdtemp(path.join(os.tmpdir(), 'ems-review-'));
-  const original = PATHS.internalDir;
-  PATHS.internalDir = temporary;
+  // 月報表資料夾與舊位置也指到暫存夾：只換 internalDir 的話，人工判定清單會寫進使用者真正的月度報表資料夾。
+  const original = { internalDir: PATHS.internalDir, outDir: PATHS.outDir, monthlyDir: PATHS.monthlyDir };
+  Object.assign(PATHS, { internalDir: temporary, outDir: temporary, monthlyDir: temporary });
   context.after(async () => {
-    PATHS.internalDir = original;
+    Object.assign(PATHS, original);
     // ⚠ 刪不掉就算了。Windows 上剛寫完的 xlsx 偶爾還被鎖著（EBUSY／EPERM），
     //   而清理失敗不代表測試失敗——這一段只是不要在暫存夾留垃圾。
     //   不吞掉的話，整個測試檔會偶發地被判定為失敗（2026-10-07 踩到，連三次有一次）。
@@ -213,10 +214,11 @@ test('整條來回：寫出去的檔案，填了判定之後讀得回來', async
 
 test('清單一列都沒有時不刪舊檔——那裡面裝的是使用者的判定，不是這次的結果', async (context) => {
   const temporary = await fs.mkdtemp(path.join(os.tmpdir(), 'ems-review-'));
-  const original = PATHS.internalDir;
-  PATHS.internalDir = temporary;
+  // 月報表資料夾與舊位置也指到暫存夾：只換 internalDir 的話，人工判定清單會寫進使用者真正的月度報表資料夾。
+  const original = { internalDir: PATHS.internalDir, outDir: PATHS.outDir, monthlyDir: PATHS.monthlyDir };
+  Object.assign(PATHS, { internalDir: temporary, outDir: temporary, monthlyDir: temporary });
   context.after(async () => {
-    PATHS.internalDir = original;
+    Object.assign(PATHS, original);
     // ⚠ 刪不掉就算了。Windows 上剛寫完的 xlsx 偶爾還被鎖著（EBUSY／EPERM），
     //   而清理失敗不代表測試失敗——這一段只是不要在暫存夾留垃圾。
     //   不吞掉的話，整個測試檔會偶發地被判定為失敗（2026-10-07 踩到，連三次有一次）。
@@ -231,10 +233,11 @@ test('清單一列都沒有時不刪舊檔——那裡面裝的是使用者的�
 
 test('檔案不存在時安靜地回空的，不可以讓整個月報表跑不出來', async (context) => {
   const temporary = await fs.mkdtemp(path.join(os.tmpdir(), 'ems-review-'));
-  const original = PATHS.internalDir;
-  PATHS.internalDir = temporary;
+  // 月報表資料夾與舊位置也指到暫存夾：只換 internalDir 的話，人工判定清單會寫進使用者真正的月度報表資料夾。
+  const original = { internalDir: PATHS.internalDir, outDir: PATHS.outDir, monthlyDir: PATHS.monthlyDir };
+  Object.assign(PATHS, { internalDir: temporary, outDir: temporary, monthlyDir: temporary });
   context.after(async () => {
-    PATHS.internalDir = original;
+    Object.assign(PATHS, original);
     // ⚠ 刪不掉就算了。Windows 上剛寫完的 xlsx 偶爾還被鎖著（EBUSY／EPERM），
     //   而清理失敗不代表測試失敗——這一段只是不要在暫存夾留垃圾。
     //   不吞掉的話，整個測試檔會偶發地被判定為失敗（2026-10-07 踩到，連三次有一次）。

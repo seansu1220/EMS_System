@@ -371,7 +371,10 @@ New-Launcher -FileName '救護預警統計.bat' `
     '----------------------------------------',
     'A browser opens - type the CAPTCHA and',
     'sign in. KEEP THIS WINDOW OPEN until it',
-    'finishes (about 4 minutes).'
+    'finishes (about 4 minutes).',
+    '',
+    'Result: the monthly-report folder next to',
+    'this file, one sub-folder per month.'
   )
 
 New-Launcher -FileName '二級以上因交通事故救護案件.bat' `
@@ -388,8 +391,8 @@ New-Launcher -FileName '二級以上因交通事故救護案件.bat' `
     'A browser opens - type the CAPTCHA and',
     'sign in. Takes about half a minute.',
     '',
-    'Result: out\internal\ in this folder.',
-    'It contains names and ID numbers.'
+    'Result: its own folder next to this file',
+    '(same name). It contains names and IDs.'
   )
 
 New-Launcher -FileName '未結案案件統整.bat' `
@@ -406,7 +409,8 @@ New-Launcher -FileName '未結案案件統整.bat' `
     'Closed by mistake? Run again within 12',
     'hours with the SAME dates to continue.',
     '',
-    'Result: out\internal\ in this folder.'
+    'Result: its own folder next to this file',
+    '(same name).'
   )
 
 $settingsLauncher = @'

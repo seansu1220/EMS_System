@@ -17,7 +17,8 @@
  *   - 匯出檔含個案明細，只落在 `out/raw/`，取出 TEMSIS／分隊／日期三欄後就刪（`--keep-raw` 才留）
  *   - 紀錄表 PDF 全文只在記憶體，只取指派案號與 TEMSIS
  *   - 案件內部只讀項次／日期／派遣車輛／派遣分隊／救護表狀態五欄
- *   - 進度檔與報表含完整編號，只落在 `out/internal/`；終端機與 log 一律只印末 4 碼
+ *   - 進度檔與報表含完整編號，只落在本機（進度檔在 `out/internal/`，報表在 `捷徑/未結案案件統整/`）；
+ *     終端機與 log 一律只印末 4 碼
  */
 import fs from 'node:fs/promises';
 import path from 'node:path';

@@ -8,6 +8,37 @@ import { fileURLToPath } from 'node:url';
 
 const TOOL_DIR = path.dirname(fileURLToPath(import.meta.url));
 
+/**
+ * 是不是在專案裡（`{專案}/tools/ems-report/`）執行。可攜版把 `.mjs` 平放在 `EMS工具/`，不是這個結構。
+ */
+const IS_REPO_LAYOUT = path.basename(TOOL_DIR) === 'ems-report'
+  && path.basename(path.dirname(TOOL_DIR)) === 'tools';
+
+/**
+ * **各功能資料夾**的上一層（v1.63.0，使用者 2026-12-02 要求）。
+ *
+ * 使用者原話：「月度報表、確認紀錄表是否結案等功能，做成跟二級以上交通事故一樣，
+ * 輸出檔案都放在同一個資料夾裡面，避免我不好找東西。」——一個功能一個資料夾，
+ * 裡面是那個功能的捷徑（.bat）**和它的產出**，不必再去 `tools/ems-report/out/` 底下翻。
+ *
+ * - 專案裡：`{專案}/捷徑/`（捷徑本來就放這裡，產出跟著放進同名的子資料夾）
+ * - 可攜版：工具資料夾本身（`EMS工具/`，啟動捷徑平放在這一層，產出就放在旁邊的同名資料夾）
+ *
+ * ⚠ 這些資料夾裡的產出含病患資料：專案的 `.gitignore` 把 `捷徑/` 底下除了 `.bat`、
+ *   `說明.txt` 與空白範本以外的檔案都排除，**不會被 commit**。
+ * ⚠ 程式續跑用的中間檔（進度檔、追蹤清單、解鎖前後比對的 PDF）仍留在 `out/internal/`：
+ *   那些是程式自己要讀回去的，使用者不必碰，放在功能資料夾反而會被誤刪或誤寄。
+ */
+export const FEATURE_ROOT = IS_REPO_LAYOUT ? path.resolve(TOOL_DIR, '..', '..', '捷徑') : TOOL_DIR;
+
+/** 各功能資料夾的名稱（就是使用者在檔案總管看到的名字）。 */
+export const FEATURE_FOLDER_NAMES = {
+  monthly: '月度報表',
+  traffic: '二級以上因交通事故救護案件',
+  openCases: '未結案案件統整',
+  revisionReport: '確認同仁修改救護紀錄表',
+};
+
 /** 目標系統（桃園市政府消防局緊急救護管理系統）。 */
 export const SITE = {
   /** 登入頁 / 全站共用的 servlet 進入點。 */
@@ -203,6 +234,16 @@ export const PATHS = {
    * v1.57.0 起每件一個資料夾：`{案件年月}/{TEMSIS}/`（追蹤清單仍在最上層，見 `revisionFiles.mjs`）。
    */
   revisionDir: path.join(TOOL_DIR, 'out', 'internal', '解鎖前後比對'),
+
+  // ── 各功能自己的資料夾（v1.63.0，見 `FEATURE_ROOT` 的說明）──────────────
+  /** 月度報表：底下是每個月一包的 `{YYYY-MM}-月報表/`（見 `bundle.mjs`）。 */
+  monthlyDir: path.join(FEATURE_ROOT, FEATURE_FOLDER_NAMES.monthly),
+  /** 二級以上因交通事故救護案件：每月的來文格式 Excel。 */
+  trafficDir: path.join(FEATURE_ROOT, FEATURE_FOLDER_NAMES.traffic),
+  /** 未結案案件統整：每個期間一份 Excel。 */
+  openCasesDir: path.join(FEATURE_ROOT, FEATURE_FOLDER_NAMES.openCases),
+  /** 確認同仁修改救護紀錄表（解鎖修改紀錄）：每個期間一個資料夾（見 `revisionMonthly.mjs`）。 */
+  revisionReportDir: path.join(FEATURE_ROOT, FEATURE_FOLDER_NAMES.revisionReport),
 };
 
 /** 等待使用者手動登入的上限（毫秒）。 */
@@ -1013,10 +1054,13 @@ export const UNLOCK = {
      * 已結案件的修改內容（原內容 → 修改後）與申請事由。
      * v1.60.0 起是兩階段的**第二階段**（使用者 2026-12-01 指定）：未結案清單改在網頁直接下載（第一階段），
      * 這份只列已結案的，多一個「佐證審核」分頁讓使用者逐件決定要不要附佐證資料。
-     * **含病患資料，只寫在本機 `out/internal/解鎖修改紀錄/`，不上雲**（使用者選定只做電腦端完整版）。
+     * **含病患資料，只寫在本機 `捷徑/確認同仁修改救護紀錄表/`（`PATHS.revisionReportDir`），不上雲**（使用者選定只做電腦端完整版）。
      */
     monthlyReport: {
-      /** 輸出資料夾名稱（放在 `PATHS.internalDir` 底下）。 */
+      /**
+       * 2026-12-02 以前的輸出資料夾名稱（`out/internal/解鎖修改紀錄/`）。現在的輸出在 `PATHS.revisionReportDir`，
+       * 這個名字只剩 `outputMigration.mjs` 用來找舊位置、搬過去。
+       */
       dirName: '解鎖修改紀錄',
       /** 檔名開頭；後面接期間，例如 `解鎖修改紀錄_2026-10-01至2026-10-31.xlsx`。 */
       fileNamePrefix: '解鎖修改紀錄',

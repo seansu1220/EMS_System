@@ -16,13 +16,19 @@ import { PATHS } from './config.mjs';
 
 const MONTH = { start: '2026-09-01', end: '2026-09-30', label: '2026-09' };
 
-/** 建一個暫時的 out/ 結構，跑完刪掉，不動使用者真正的產出。 */
+/**
+ * 建一個暫時的 out/ 與月度報表資料夾，跑完刪掉，不動使用者真正的產出。
+ * 回傳的是**月度報表資料夾**（包裝資料夾生在這裡，2026-12-02 起不在 out/ 底下）。
+ */
 async function withTemporaryOut(context) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'ems-bundle-'));
-  const original = { outDir: PATHS.outDir, reportDir: PATHS.reportDir, internalDir: PATHS.internalDir };
-  PATHS.outDir = root;
-  PATHS.reportDir = path.join(root, 'report');
-  PATHS.internalDir = path.join(root, 'internal');
+  const original = {
+    outDir: PATHS.outDir, reportDir: PATHS.reportDir, internalDir: PATHS.internalDir, monthlyDir: PATHS.monthlyDir,
+  };
+  PATHS.outDir = path.join(root, 'out');
+  PATHS.reportDir = path.join(root, 'out', 'report');
+  PATHS.internalDir = path.join(root, 'out', 'internal');
+  PATHS.monthlyDir = path.join(root, '月度報表');
   await fs.mkdir(PATHS.reportDir, { recursive: true });
   await fs.mkdir(PATHS.internalDir, { recursive: true });
   context.after(async () => {
@@ -30,7 +36,7 @@ async function withTemporaryOut(context) {
     // 刪不掉就算了（Windows 上剛寫完的檔案偶爾還鎖著），清理失敗不代表測試失敗。
     await fs.rm(root, { recursive: true, force: true, maxRetries: 3 }).catch(() => {});
   });
-  return root;
+  return PATHS.monthlyDir;
 }
 
 const write = (directory, fileName) =>
@@ -98,7 +104,8 @@ test('重跑同一個月份：目的地已經有上一次的檔案也要能蓋�
 test('一個檔案都沒有時不生出空資料夾', async (context) => {
   const root = await withTemporaryOut(context);
   assert.equal(await bundleMonthlyOutputs(MONTH), null);
-  const entries = await fs.readdir(root);
+  // 月度報表資料夾本身還沒建也算對（什麼都沒收到，就什麼都不生）。
+  const entries = await fs.readdir(root).catch(() => []);
   assert.ok(!entries.includes(bundleFolderName(MONTH)), '不該留一個空資料夾讓人以為跑成功了');
 });
 
@@ -132,4 +139,28 @@ test('說明檔用 CRLF，記事本開起來才不會全部黏成一行', () => 
   const readme = buildReadme(MONTH, { report: ['a.xlsx'], internal: ['b.xlsx'] });
   assert.ok(readme.includes('\r\n'));
   assert.ok(!/[^\r]\n/.test(readme), '不可以有單獨的 LF');
+});
+
+test('包裝資料夾生在月度報表資料夾（跟捷徑放一起），不在 out/ 底下', async (context) => {
+  // 使用者 2026-12-02：一個功能一個資料夾，捷徑和產出放在一起，不必再去 out/ 底下翻。
+  const monthlyDir = await withTemporaryOut(context);
+  await write(PATHS.reportDir, '2026-09-到院前預警比率.xlsx');
+  const result = await bundleMonthlyOutputs(MONTH);
+  assert.equal(result?.folder, path.join(monthlyDir, bundleFolderName(MONTH)));
+  const outEntries = await fs.readdir(PATHS.outDir);
+  assert.ok(!outEntries.includes(bundleFolderName(MONTH)), 'out/ 底下不該再生月報表資料夾');
+});
+
+test('說明檔列出資料夾裡現有的全部檔案，不只這次搬進來的', async (context) => {
+  // 先跑「救護預警統計」（只有預警）、再跑「月度報表輸出」時，前一次搬進來的也要列得出來。
+  const monthlyDir = await withTemporaryOut(context);
+  await write(PATHS.reportDir, '2026-09-到院前預警比率.xlsx');
+  await bundleMonthlyOutputs(MONTH);
+  await write(PATHS.internalDir, '2026-09-心電圖逐案判定.xlsx');
+  const second = await bundleMonthlyOutputs(MONTH);
+  assert.deepEqual(second?.report, [], '第二次沒有搬可發給分隊的檔案');
+
+  const readme = await fs.readFile(path.join(monthlyDir, bundleFolderName(MONTH), '請先看我.txt'), 'utf8');
+  assert.match(readme, /2026-09-到院前預警比率\.xlsx/, '上一次搬進來的也要列');
+  assert.match(readme, /2026-09-心電圖逐案判定\.xlsx/);
 });

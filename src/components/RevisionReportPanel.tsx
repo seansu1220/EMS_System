@@ -29,8 +29,11 @@ import type { DateRange, RevisionReportControl } from '../types/revisionCheck';
 import type { UnlockRequest } from '../types/unlockRequest';
 import { Button, Card, ErrorBanner, INPUT_CLASS } from './ui';
 
-/** 報表在救護科電腦上的位置（給人找檔案用；底下每個期間一個資料夾）。 */
-const REPORT_FOLDER = 'tools\\ems-report\\out\\internal\\解鎖修改紀錄\\{起日}至{迄日}\\';
+/**
+ * 報表在救護科電腦上的位置（給人找檔案用；底下每個期間一個資料夾）。
+ * v1.43 起（使用者 2026-12-02）：一個功能一個資料夾，跟捷徑放在一起，不再放 tools\ems-report\out\ 底下。
+ */
+const REPORT_FOLDER = '捷徑\\確認同仁修改救護紀錄表\\{起日}至{迄日}\\';
 
 /** 目前狀態的一句話。 */
 function describeReport(control: RevisionReportControl | null): string {

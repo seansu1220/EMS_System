@@ -39,7 +39,7 @@ echo   the CAPTCHA and sign in. The rest is automatic
 echo   and takes about 3 to 5 minutes.
 echo.
 echo   Template: this folder, LAI WEN GE SHI .xlsx
-echo   Result:   tools\ems-report\out\internal\
+echo   Result:   THIS folder, YYYY-MM-...xlsx
 echo             (contains names and ID numbers)
 echo.
 echo   KEEP THIS WINDOW OPEN until it finishes.
@@ -49,5 +49,6 @@ echo.
 call npm run tool:ems -- traffic %*
 
 echo.
+start "" "%~dp0."
 echo Press any key to close this window.
 pause >nul

@@ -13,6 +13,10 @@
  *   `out/report/` 不再有新月份的檔案進來——裡面的 7、8 月舊檔就永遠是
  *   「這個資料夾最新的三個月」，永遠不會被清掉。
  *
+ * ⚠ 2026-12-02 起月報表資料夾在 `捷徑/月度報表/`、二級交通事故的來文格式在 `捷徑/二級以上因交通事故救護案件/`
+ *   （一個功能一個資料夾，見 `config.mjs` 的 `FEATURE_ROOT`），這兩處也一起算、一起清。
+ *   那兩個資料夾裡還有捷徑（.bat）和使用者自己放的範本，靠下面這條「只刪認得出來的」保護。
+ *
  * ⚠ 只刪**認得出來的產出檔**（見 `fileNames.mjs` 的 `monthOfOutputFile`）。
  *   2026-09-05 起年月改放在檔名最前面，而「2026-08-分隊回覆.xlsx」正是使用者
  *   自己也會取的名字，因此新寫法**要對得上產出檔名單**才算數；舊寫法（年月在後）
@@ -62,9 +66,9 @@ async function listFileNames(directory) {
 /** 月報表資料夾的名字借用檔名規則時，後面接的副檔名（見 `pruneBundleFolders`）。 */
 const BUNDLE_AS_FILE_SUFFIX = '.xlsx';
 
-/** 列出 `out/` 底下的月報表資料夾，並轉成「借用檔名規則」的樣子（`2026-09-月報表.xlsx`）。 */
+/** 列出月報表資料夾（`捷徑/月度報表/` 底下），並轉成「借用檔名規則」的樣子（`2026-09-月報表.xlsx`）。 */
 async function listBundleFoldersAsFileNames() {
-  const entries = await fs.readdir(PATHS.outDir, { withFileTypes: true }).catch(() => null);
+  const entries = await fs.readdir(PATHS.monthlyDir, { withFileTypes: true }).catch(() => null);
   if (entries === null) return [];
   return entries
     .filter((entry) => entry.isDirectory() && /^\d{4}-\d{2}-月報表$/.test(entry.name))
@@ -88,9 +92,9 @@ async function pruneDirectory(directory, fileNames, keepMonths, referenceNames) 
 }
 
 /**
- * 清掉 `out/` 底下過期的**月報表包裝資料夾**（`{YYYY-MM}-月報表`，見 `bundle.mjs`）。
+ * 清掉過期的**月報表包裝資料夾**（`捷徑/月度報表/{YYYY-MM}-月報表`，見 `bundle.mjs`）。
  *
- * 不清的話每個月多一個資料夾，一年之後 `out/` 底下躺著十幾包。
+ * 不清的話每個月多一個資料夾，一年之後底下躺著十幾包。
  *
  * 判定月份用的是同一套 `selectExpiredFiles`：把資料夾名字後面接上 `.xlsx`
  * 來借用檔名規則。這樣「保留幾個月」只有一套邏輯，不會兩邊各算各的。
@@ -106,7 +110,7 @@ async function pruneBundleFolders(folderFileNames, keepMonths, referenceNames) {
   for (const fileName of expired) {
     const folderName = fileName.slice(0, -BUNDLE_AS_FILE_SUFFIX.length);
     try {
-      await fs.rm(path.join(PATHS.outDir, folderName), { recursive: true, force: true });
+      await fs.rm(path.join(PATHS.monthlyDir, folderName), { recursive: true, force: true });
       removed.push(`${folderName}（整個資料夾）`);
     } catch (error) {
       log.warn(`舊資料夾 ${folderName} 刪不掉（${error instanceof Error ? error.message : String(error)}），略過。`);
@@ -116,7 +120,7 @@ async function pruneBundleFolders(folderFileNames, keepMonths, referenceNames) {
 }
 
 /**
- * 清掉 `out/report/` 與 `out/internal/` 裡過期的月份產出，以及過期的月報表資料夾。
+ * 清掉 `out/report/`、`out/internal/`、二級交通事故資料夾裡過期的月份產出，以及過期的月報表資料夾。
  *
  * @param {number} [keepMonths]
  * @returns {Promise<string[]>} 刪掉的檔名
@@ -124,13 +128,15 @@ async function pruneBundleFolders(folderFileNames, keepMonths, referenceNames) {
 export async function pruneOldOutputs(keepMonths = REPORT_RETENTION_MONTHS) {
   const reportFiles = await listFileNames(PATHS.reportDir);
   const internalFiles = await listFileNames(PATHS.internalDir);
+  const trafficFiles = await listFileNames(PATHS.trafficDir);
   const bundleFolders = await listBundleFoldersAsFileNames();
-  // 三處合起來決定「最近幾個月」：只看單一資料夾的話，不再有新檔進來的那一處永遠清不掉。
-  const referenceNames = [...reportFiles, ...internalFiles, ...bundleFolders];
+  // 各處合起來決定「最近幾個月」：只看單一資料夾的話，不再有新檔進來的那一處永遠清不掉。
+  const referenceNames = [...reportFiles, ...internalFiles, ...trafficFiles, ...bundleFolders];
 
   const removed = [
     ...await pruneDirectory(PATHS.reportDir, reportFiles, keepMonths, referenceNames),
     ...await pruneDirectory(PATHS.internalDir, internalFiles, keepMonths, referenceNames),
+    ...await pruneDirectory(PATHS.trafficDir, trafficFiles, keepMonths, referenceNames),
     ...await pruneBundleFolders(bundleFolders, keepMonths, referenceNames),
   ];
 
