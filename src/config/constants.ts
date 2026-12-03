@@ -141,7 +141,7 @@ export const UNLOCK_STATUS_LABELS: Record<string, { label: string; tone: Tone }>
   // 直接進去改就好。本機工具的終端機仍講「本來就沒鎖」，那是給操作的人看的。
   noAction: { label: '案件未結案', tone: 'slate' },
   // 解鎖已結案的紀錄表暫停開放（v1.45，見 UNLOCK_CLOSED_RECORD_ENABLED）。
-  closedDisabled: { label: '已結案，暫停解鎖', tone: 'slate' },
+  closedDisabled: { label: '已結案，無法解鎖', tone: 'slate' },
   failed: { label: '需人工處理', tone: 'red' },
   // 鎖定時段（v1.32）：送出時就會被擋，只有「鎖定前就已排隊」的工單會由本機工具標成這個狀態。
   locked: { label: '時段已鎖定', tone: 'slate' },
@@ -165,7 +165,7 @@ export const UNLOCK_RESULT_SUMMARY: Record<string, string> = {
   // 只需要知道原因不是自己填錯、而且現在可以去改了。
   usageCleared: '本來就是未結案，但還有人開著；已經幫你放開，可以進系統修改了',
   noAction: '案件未結案，不需解鎖。有問題請洽救護科承辦人',
-  closedDisabled: '這張已結案；目前暫停解鎖已結案的紀錄表，有需要請洽救護科承辦人',
+  closedDisabled: '這張已結案，無法解鎖已結案的紀錄表',
   failed: '請洽救護科承辦人處理',
   locked: '該時段已經被鎖，請洽救護科人員',
 };

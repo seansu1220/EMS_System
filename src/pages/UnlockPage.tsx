@@ -312,7 +312,7 @@ export function UnlockPage() {
         </p>
         {!UNLOCK_CLOSED_RECORD_ENABLED && (
           <p className="mt-1 text-sm text-amber-700">
-            目前只受理「被裝置佔用、卡住進不去」的紀錄表；已結案的紀錄表暫停解鎖，有需要請洽救護科承辦人。
+            目前只受理被裝置佔用、卡住進不去的紀錄表；已結案的紀錄表無法解鎖。
           </p>
         )}
         {lockedThroughMonth !== null && (
