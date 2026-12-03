@@ -140,6 +140,8 @@ export const UNLOCK_STATUS_LABELS: Record<string, { label: string; tone: Tone }>
   // 「案件未結案」是**申請人聽得懂的說法**：沒有鎖頭＝這件本來就還沒結案，
   // 直接進去改就好。本機工具的終端機仍講「本來就沒鎖」，那是給操作的人看的。
   noAction: { label: '案件未結案', tone: 'slate' },
+  // 解鎖已結案的紀錄表暫停開放（v1.45，見 UNLOCK_CLOSED_RECORD_ENABLED）。
+  closedDisabled: { label: '已結案，暫停解鎖', tone: 'slate' },
   failed: { label: '需人工處理', tone: 'red' },
   // 鎖定時段（v1.32）：送出時就會被擋，只有「鎖定前就已排隊」的工單會由本機工具標成這個狀態。
   locked: { label: '時段已鎖定', tone: 'slate' },
@@ -163,6 +165,7 @@ export const UNLOCK_RESULT_SUMMARY: Record<string, string> = {
   // 只需要知道原因不是自己填錯、而且現在可以去改了。
   usageCleared: '本來就是未結案，但還有人開著；已經幫你放開，可以進系統修改了',
   noAction: '案件未結案，不需解鎖。有問題請洽救護科承辦人',
+  closedDisabled: '這張已結案；目前暫停解鎖已結案的紀錄表，有需要請洽救護科承辦人',
   failed: '請洽救護科承辦人處理',
   locked: '該時段已經被鎖，請洽救護科人員',
 };
@@ -209,6 +212,14 @@ export const TEMSIS_CODE_LENGTH = 22;
  * 救護科管理者在解鎖工單頁存過一次之後，就以資料庫裡的值為準，這個預設值不再有作用。
  */
 export const UNLOCK_LOCK_DEFAULT_THROUGH_MONTH = '2026-09';
+
+/**
+ * 是否開放解鎖**已結案**（有鎖頭）的救護紀錄表（v1.45，使用者 2026-12-03 指定：先鎖起來，
+ * 只開放解鎖被裝置卡住的部分）。false 時解鎖工單頁頂端顯示提示；實際擋下的是救護科電腦的本機工具。
+ *
+ * ⚠️ 須與 `tools/ems-report/config.mjs` 的 `UNLOCK.closedRecord.enabled` 一致。
+ */
+export const UNLOCK_CLOSED_RECORD_ENABLED = false;
 
 /** 鎖定時段的月份選單從民國幾年開始列（太早的年份不會有人要申請解鎖）。 */
 export const UNLOCK_LOCK_FIRST_ROC_YEAR = 110;

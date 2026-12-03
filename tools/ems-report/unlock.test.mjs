@@ -10,7 +10,7 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { locateUnlockTarget, performUnlock, printUnlockSummary } from './unlock.mjs';
+import { applyClosedRecordPolicy, locateUnlockTarget, performUnlock, printUnlockSummary } from './unlock.mjs';
 import { groupByRow, normalizeText } from './pageFinder.mjs';
 import { getRecentRange } from './dateRange.mjs';
 import { SITE } from './config.mjs';
@@ -771,4 +771,25 @@ test('試跑定位到線上佔用時不算動過，也不可以算成需要接�
   const text = printed.join('\n');
   assert.match(text, /定位到線上佔用 1 筆/);
   assert.match(text, /需要你接手 0 筆/, '試跑定位成功不是「有問題」');
+});
+
+test('解鎖已結案暫停開放時，定位到有鎖頭的那一張也不動手（v1.66.0）', () => {
+  const outcome = { temsis: 'X', status: '已定位', detail: '第 1 張紀錄表的 TEMSIS 相符', unlockIndex: 0, recordIndex: 0 };
+  assert.equal(applyClosedRecordPolicy(outcome, false), true);
+  assert.equal(outcome.status, '不開放解鎖');
+  assert.match(outcome.detail, /^第 1 張紀錄表的 TEMSIS 相符；.*暫停開放/);
+});
+
+test('解鎖已結案暫停開放時，被裝置佔用那條路（沒鎖頭）與其他結果都不受影響', () => {
+  for (const status of ['無需處理', '需人工處理', '查無案件', '失敗']) {
+    const outcome = { temsis: 'X', status, detail: '原說明' };
+    assert.equal(applyClosedRecordPolicy(outcome, false), false, status);
+    assert.deepEqual(outcome, { temsis: 'X', status, detail: '原說明' }, `${status} 不可以被改動`);
+  }
+});
+
+test('重新開放解鎖已結案時照舊往下解鎖', () => {
+  const outcome = { temsis: 'X', status: '已定位', detail: '原說明' };
+  assert.equal(applyClosedRecordPolicy(outcome, true), false);
+  assert.equal(outcome.status, '已定位');
 });

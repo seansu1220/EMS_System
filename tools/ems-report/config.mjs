@@ -584,6 +584,19 @@ export const UNLOCK = {
     defaultThroughMonth: '2026-09',
   },
 
+  /**
+   * 解鎖**已結案**（紀錄表有鎖頭）的救護紀錄表（v1.66.0，使用者 2026-12-03 指定：先鎖起來，
+   * 只開放解鎖被裝置卡住的部分）。
+   *
+   * `enabled: false` 時，定位到有鎖頭的那一張就停手：**不備份、不按「調整為未結案」**，
+   * 結果寫「不開放解鎖」（網頁顯示「已結案，暫停解鎖」）。被裝置佔用的那條路（紀錄表沒鎖頭、
+   * 去線上使用狀況刪佔用紀錄）照常處理。線上工單與本機手動解鎖一律適用，管理員送的也一樣。
+   * 要重新開放：改成 true，並把網頁 `src/config/constants.ts` 的 `UNLOCK_CLOSED_RECORD_ENABLED` 一起改。
+   */
+  closedRecord: {
+    enabled: false,
+  },
+
   /** 案件列表功能在左側選單的文字。 */
   caseListMenuText: '案件列表',
 

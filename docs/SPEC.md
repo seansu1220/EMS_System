@@ -1,6 +1,7 @@
 # 救護科業務管理系統 規格書（SPEC）
 
-> 版本：v1.44.0　建立日期：2026-07-22　最後更新：2026-12-03
+> 版本：v1.45.0　建立日期：2026-07-22　最後更新：2026-12-03
+> v1.45.0：**暫停解鎖已結案的救護紀錄表，只受理被裝置卡住的**（使用者 2026-12-03 指定）——解鎖工單頁頂端多一行提示；工單新狀態 **`closedDisabled`「已結案，暫停解鎖」**（救護科電腦看到有鎖頭就停手，不備份、不解鎖），被裝置佔用那條路照常；開關在網頁 `UNLOCK_CLOSED_RECORD_ENABLED` 與本機工具 `UNLOCK.closedRecord.enabled`，兩邊要一致（見 2.8、3）
 > v1.44.0：解鎖工單的追蹤狀態多一個 **`missing`「系統查不到這張紀錄表（可能已刪除），已停止比對，請到系統確認」**（使用者 2026-12-03：重複登打的那張解鎖後被刪掉，每天一直比不成）——救護科電腦連續查不到夠多次、跨兩天以上才標（見 TOOLS_SPEC v1.65.0）；第一階段未結案清單與第二階段「審到哪裡」都把它算在**沒了結**、照樣列出，備註寫清楚。同一版本機工具也修正了結案後比對的查詢期間超過系統 3 個月上限、開到別件的問題（網頁程式不受影響）
 > v1.43.2：**部署後瀏覽器還會載入舊版**（使用者 2026-12-02：未結案清單下載出來還是舊格式）——`firebase.json` 的「不快取」只認得 `/index.html` 這個字面網址，實際打開的 `/`、`/unlock` 拿到預設的快取一小時；改成所有沒有副檔名的網址都不快取（見 6）
 > v1.43.1：**第二階段報表改放「捷徑\確認同仁修改救護紀錄表\」**（使用者 2026-12-02：一個功能一個資料夾，捷徑和產出放在一起，比較好找；本機工具見 TOOLS_SPEC v1.63.0）——面板寫的報表位置跟著改成 `捷徑\確認同仁修改救護紀錄表\{起日}至{迄日}\`；以前產在 `tools\ems-report\out\internal\解鎖修改紀錄\` 的，救護科電腦換新版後自動搬過去，搬不動（例如 Excel 開著）就先不產出，面板顯示固定說法「舊位置的報表搬不進新資料夾」（見 2.8）
@@ -389,6 +390,17 @@ v1.34 起與解鎖專用一樣**只進得去 `/unlock`、`/triage-tags`、`/tool
 - **鎖定前就已排隊的工單**：救護科電腦拿單時會先讀鎖定設定，落在範圍內、且**沒有 `lockBypass`** 的
   直接回寫狀態 `locked`（時段已鎖定），不會真的去解鎖（見 [TOOLS_SPEC.md](TOOLS_SPEC.md) 5.2）。
 
+**暫停解鎖已結案的紀錄表（v1.45，使用者 2026-12-03 指定）。** 目前**只受理被裝置佔用、卡住進不去的**
+（紀錄表沒有鎖頭、還被某台裝置線上使用中，見下方 `usageCleared`）；**已結案（有鎖頭）的一律不解鎖**。
+
+- 網頁送出時分不出哪一種（要連進目標系統看紀錄表有沒有鎖頭才知道），所以**照常受理**，
+  頁首多一行提醒「目前只受理『被裝置佔用、卡住進不去』的紀錄表；已結案的紀錄表暫停解鎖，有需要請洽救護科承辦人」。
+- 救護科電腦定位到有鎖頭的那一張就停手：**不備份、不按「調整為未結案」**，回寫狀態 `closedDisabled`
+  （已結案，暫停解鎖）。被裝置佔用的照常解除，回寫 `usageCleared`。
+- **所有人一樣**，管理員送的、重新送單的、本機手動解鎖的都不例外（鎖定時段的 `lockBypass` 管不到這個）。
+- 開關：網頁 `UNLOCK_CLOSED_RECORD_ENABLED`（只管提示）與本機工具 `UNLOCK.closedRecord.enabled`（真正擋下），
+  **兩邊要一致**；重新開放就兩個都改成 true。
+
 **鎖定時段面板**（只有管理員與救護科管理者看得到，在申請表單上方，`UnlockLockPanel`）：
 
 | 元件 | 說明 |
@@ -488,6 +500,7 @@ v1.41 起原表資料夾只剩「已結案」（舊版留下的「未結案」�
 | `unlocked` | 已解鎖 | 已解鎖，可以進系統修改了 |
 | `usageCleared` | 已解除佔用 | 本來就是未結案，但還有人開著；已經幫你放開，可以進系統修改了 |
 | `noAction` | 案件未結案 | 案件未結案，不需解鎖。有問題請洽救護科承辦人 |
+| `closedDisabled`（v1.45） | 已結案，暫停解鎖 | 這張已結案；目前暫停解鎖已結案的紀錄表，有需要請洽救護科承辦人 |
 | `failed` | 需人工處理 | 請洽救護科承辦人處理 |
 | `locked`（v1.32） | 時段已鎖定 | 該時段已經被鎖，請洽救護科人員 |
 
@@ -722,7 +735,7 @@ pdf.js 讀檔需要的資源（`cmaps` 中文字型對照表、`standard_fonts`�
   offDayCount（全年放假天數，供人工核對）, updatedBy, updatedAt }（v1.12 新增，見 2.7）
   ——文件 ID 就是年份，重複匯入同年直接覆蓋。
 - `unlockRequests/{id}`（v1.17 新增）：{ temsis, reason, requestedBy, requestedByName, requestedAt,
-  status（pending/running/unlocked/**usageCleared**/noAction/failed/**locked**（v1.32））, result（{caseDate, vehicle, squad, detail,
+  status（pending/running/unlocked/**usageCleared**/noAction/**closedDisabled**（v1.45）/failed/**locked**（v1.32））, result（{caseDate, vehicle, squad, detail,
   processedAt, processedBy} 或 null）, **lockBypass**（v1.33，不受鎖定時段限制；管理員／救護科管理者送的或管理員重新送單的為 true）,
   **revision**（v1.35，解鎖前備份 → 結案後比對：{version, remark, state（waiting/compared/superseded/expired/gaveUp/missing（v1.44.0））,
   backedUpAt, lastCheckedAt, lastStatus（v1.35.1）, comparedAt, changeCount, items（改了哪些地方，**不含病患資料**）,

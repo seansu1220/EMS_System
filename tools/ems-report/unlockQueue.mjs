@@ -87,13 +87,17 @@ export function shouldSettleAsLocked(request, lockedThroughMonth) {
  * 對申請人來說結果一樣是「可以去改了」，但對承辦人來說動的是完全不同的地方
  * （一個改案件狀態、一個放掉裝置佔用）。併在一起的話，事後回頭核對會分不出來。
  *
+ * `不開放解鎖`（v1.66.0）對應 `closedDisabled`：已結案、照設定沒有解鎖。不併進 failed——
+ * 那不是出錯，申請人要看到的是「目前不受理已結案的」而不是「請洽承辦人處理」。
+ *
  * @param {string} status `UnlockOutcome.status`
- * @returns {'unlocked'|'usageCleared'|'noAction'|'failed'}
+ * @returns {'unlocked'|'usageCleared'|'noAction'|'closedDisabled'|'failed'}
  */
 export function toQueueStatus(status) {
   if (status === '已解鎖') return 'unlocked';
   if (status === '已解除佔用') return 'usageCleared';
   if (status === '無需處理') return 'noAction';
+  if (status === '不開放解鎖') return 'closedDisabled';
   return 'failed';
 }
 

@@ -4,6 +4,29 @@
 
 ---
 
+## 2026-12-03　小工具 v1.66.0／網頁 v1.45.0 暫停解鎖已結案的救護紀錄表，只處理被裝置卡住的
+
+### 問題描述
+使用者要求把「解鎖已結案救護紀錄表」這個功能先鎖起來，現在只開放解鎖被裝置卡住（線上使用佔用）的部分。
+
+### 根本原因
+網頁的解鎖工單不分種類，是救護科電腦進到案件後才判斷：有鎖頭（已結案）→ 備份並按「調整為未結案」；
+沒鎖頭 → 去線上使用狀況刪佔用紀錄。所以要擋的是本機工具「定位到有鎖頭那一張」之後的動作，網頁送出時分不出來。
+
+### 修改的檔案與內容
+- `tools/ems-report/config.mjs`：新增 `UNLOCK.closedRecord.enabled: false`。
+- `tools/ems-report/unlock.mjs`：新增純函式 `applyClosedRecordPolicy`，關閉時把 `已定位` 改成新狀態 `不開放解鎖`、
+  說明補上「沒有備份、也沒有解鎖」；`processTemsis` 在備份與解鎖之前套用。終端機摘要另計「已結案（暫停解鎖，未動作）」，不算進需要接手，用一般訊息呈現。
+- `tools/ems-report/unlockQueue.mjs`：`toQueueStatus` 把 `不開放解鎖` 對應到工單狀態 `closedDisabled`（不併進 failed）。
+- `tools/ems-report/unlockWatch.mjs`：`isHandledOutcome` 把 `不開放解鎖` 算成處理到了（看得到鎖頭才判得出，不會是掉線的假象）。
+- `tools/ems-report/unlock.test.mjs`、`unlockQueue.test.mjs`、`unlockWatch.test.mjs`：補對應測試（擋下已定位、其他狀態不動、重新開放照舊、狀態對應）。
+- `src/types/unlockRequest.ts`：狀態多 `closedDisabled`。
+- `src/config/constants.ts`：新增 `UNLOCK_CLOSED_RECORD_ENABLED = false`；狀態標籤「已結案，暫停解鎖」與給申請人的一句話。
+- `src/pages/UnlockPage.tsx`：關閉時頁首多一行提示「目前只受理『被裝置佔用、卡住進不去』的紀錄表；已結案的紀錄表暫停解鎖」。
+- `docs/SPEC.md`（v1.45.0，2.8、3）、`docs/TOOLS_SPEC.md`（v1.66.0，2.4 流程與狀態表、5.2 對照表）。
+
+⚠ 救護科電腦要拉新版，並把開著的「線上解鎖工單-自動監看」關掉重開才會生效。
+
 ## 2026-12-03　小工具 v1.65.0／網頁 v1.44.0 結案後比對：查詢期間守系統 3 個月上限、一直查不到的標成「可能已刪除」
 
 ### 問題描述
