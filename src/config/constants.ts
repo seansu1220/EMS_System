@@ -221,12 +221,6 @@ export const UNLOCK_LOCK_DEFAULT_THROUGH_MONTH = '2026-09';
  */
 export const UNLOCK_AUTO_LOCK = { utcOffsetHours: 8, hour: 9 } as const;
 
-/**
- * 解鎖後的結案期限（使用者 2026-12-03 指定）：月底要求結案，最遲次月 1 日中午前全部結案。
- * 跳出「還有幾件未結案」提醒時一併告訴同仁。
- */
-export const UNLOCK_CLOSE_DEADLINE_TEXT = '請於每月最後一天完成修改並結案，最遲次月 1 日中午 12 點前必須全部結案。';
-
 /** 申請人姓名的長度上限（v1.46；安全規則同步限制）。 */
 export const UNLOCK_APPLICANT_MAX_LENGTH = 30;
 

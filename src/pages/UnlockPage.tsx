@@ -41,7 +41,6 @@ import {
   TEMSIS_CODE_LENGTH,
   UNLOCK_APPLICANT_MAX_LENGTH,
   UNLOCK_AUTO_LOCK,
-  UNLOCK_CLOSE_DEADLINE_TEXT,
   UNLOCK_REQUEST_MAX_BATCH,
   UNLOCK_RESULT_SUMMARY,
   UNLOCK_REVISION_LABELS,
@@ -389,7 +388,6 @@ export function UnlockPage() {
           目前 {formatRocMonth(lockedThroughMonth)}（含）以前的救護紀錄表已鎖定，有需要請洽救護科人員。
           {canManageLock && '（你有管理權限，送出不受此限制。）'}
         </p>
-        <p className="mt-1 text-sm font-medium text-red-700">{UNLOCK_CLOSE_DEADLINE_TEXT}</p>
       </div>
 
       <SquadOpenReminderDialog reminders={reminderSelection.reminders} onClose={closeReminders} />
