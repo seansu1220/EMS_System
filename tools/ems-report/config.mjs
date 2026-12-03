@@ -41,6 +41,11 @@ export const FEATURE_FOLDER_NAMES = {
 
 /** 目標系統（桃園市政府消防局緊急救護管理系統）。 */
 export const SITE = {
+  /**
+   * 系統報表的查詢期間上限（使用者 2026-12-03 實測：9/20～12/3 會被擋，頁面顯示「本報表限制3個月的查詢區間」，
+   * 查詢不會執行、畫面留著別的結果）。見 `dateRange.exceedsQueryLimit`：月份差與天數兩種算法都守。
+   */
+  queryLimit: { maxMonthDiff: 2, maxDays: 89 },
   /** 登入頁 / 全站共用的 servlet 進入點。 */
   entryUrl: 'https://emsdt.tyfd.gov.tw/EmmWeb/ActionControlServlet',
   /** 登入表單欄位 id（取自登入頁原始碼）。 */
@@ -805,6 +810,13 @@ export const UNLOCK = {
      */
     maxFailures: null,
     warnAfterFailures: 5,
+    /**
+     * 「以 TEMSIS 查不到案件」連續幾次、而且跨了幾天，就認定紀錄表已不存在（多半是重複登打被刪掉），
+     * 標成「系統查不到這張紀錄表」並停止追蹤（v1.65.0，使用者 2026-12-03 指定）。
+     * 另外還要同一輪有別件查得到，證明查詢本身沒壞（見 `revisionTrack.planNotFound`）。
+     */
+    missingAfterNotFound: 5,
+    missingAfterDays: 2,
     /**
      * 救護紀錄PDF(桃) **表格上印好的欄位標籤**（2026-11-03 實際取樣 `sheet-sample` 而來，3 張紀錄表位置一致）。
      *

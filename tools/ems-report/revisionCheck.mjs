@@ -23,7 +23,7 @@ import {
   pickFirstValue,
   submitQuery,
 } from './caseFlow.mjs';
-import { UNLOCK } from './config.mjs';
+import { SITE, UNLOCK } from './config.mjs';
 import { getRecentRange } from './dateRange.mjs';
 import { log } from './logger.mjs';
 import { gotoRecordQuery } from './navigation.mjs';
@@ -34,8 +34,10 @@ import {
   buildRevisionQueryRange,
   isClosedStatus,
   loadTracker,
+  NOT_FOUND_MESSAGE_PREFIX,
   pickSheetButton,
   pickStaleComparisons,
+  planNotFound,
   planRevisionWork,
   revisionFileNames,
   toCloudRevision,
@@ -48,6 +50,20 @@ import { saveRevision } from './unlockQueue.mjs';
 
 /** 一件的鍵（追蹤清單以 TEMSIS＋版號認一筆）。 */
 const keyOf = (entry) => ({ temsis: entry.temsis, version: entry.version });
+
+/**
+ * 以 TEMSIS 查不到案件（查詢結果 0 列）。跟其他失敗分開：連續查不到夠多次就認定紀錄表已不存在（v1.65.0）。
+ */
+class CaseNotFoundError extends Error {
+  /** @param {import('./dateRange.mjs').MonthRange} range */
+  constructor(range) {
+    super(`${NOT_FOUND_MESSAGE_PREFIX}（查詢期間 ${range.start} ~ ${range.end}）`);
+    this.name = 'CaseNotFoundError';
+  }
+}
+
+/** 查到或別種失敗時，把「連續查不到」歸零。 */
+const NOT_FOUND_RESET = { notFoundCount: 0, notFoundDays: [] };
 
 /**
  * 讀本機的 PDF 並取出「文字＋座標」（比對依座標，見 `sheetDiff.mjs`）。
@@ -161,14 +177,21 @@ function printComparison(entry, cloud, reportFile) {
  * 以 TEMSIS 查回那一列，讀救護狀態。
  * @returns {Promise<{status: string, row: import('./pageFinder.mjs').ClickableMatch[]}>}
  */
-async function readRescueStatus(page, temsis) {
-  const range = buildRevisionQueryRange(temsis, new Date(), (now) => getRecentRange(UNLOCK.lookbackMonths, now));
+async function readRescueStatus(page, temsis, probe) {
+  const range = buildRevisionQueryRange(
+    temsis,
+    new Date(),
+    (now) => getRecentRange(UNLOCK.lookbackMonths, now),
+    SITE.queryLimit,
+  );
   await gotoRecordQuery(page);
   await applyDateRange(page, range);
   await applyTextCondition(page, UNLOCK.fieldLabels.temsis, temsis, 'TEMSIS');
   await submitQuery(page);
   const rows = groupByRow(await findClickablesWithRetry(page, UNLOCK.buttonTexts.openRecordSheet));
-  if (rows.length === 0) throw new Error(`以 TEMSIS 查不到案件（查詢期間 ${range.start} ~ ${range.end}）`);
+  if (rows.length === 0) throw new CaseNotFoundError(range);
+  // 查得到東西＝這一輪的查詢頁是好的；「查不到」的那幾件才能放心認定是紀錄表不見了。
+  probe.found = true;
   const fields = await readRowFields(
     content(page),
     UNLOCK.buttonTexts.openRecordSheet,
@@ -190,12 +213,19 @@ async function readRescueStatus(page, temsis) {
  *
  * @param {import('./session.mjs').EmsSession} session
  * @param {import('./revisionTrack.mjs').RevisionEntry} entry
+ * @param {{found: boolean}} probe 這一輪有沒有哪一件查得到（查到就設成 true）
  * @returns {Promise<Partial<import('./revisionTrack.mjs').RevisionEntry>>} 要更新的欄位
  */
-async function checkOne(session, entry) {
+async function checkOne(session, entry, probe) {
   const { context, page } = session;
-  const { status, row } = await readRescueStatus(page, entry.temsis);
-  const checked = { lastCheckedAt: new Date().toISOString(), lastStatus: status, failCount: 0, lastError: null };
+  const { status, row } = await readRescueStatus(page, entry.temsis, probe);
+  const checked = {
+    lastCheckedAt: new Date().toISOString(),
+    lastStatus: status,
+    failCount: 0,
+    lastError: null,
+    ...NOT_FOUND_RESET,
+  };
   if (!isClosedStatus(status, UNLOCK.revision.closedStatus)) {
     log.info(`　TEMSIS ${maskCode(entry.temsis)}：案件未結案（救護狀態「${status}」），下次再看`);
     // 還沒結案也要寫回工單：網頁要顯示「案件未結案」與最後確認時間（使用者 2026-11-03 要求）。
@@ -259,7 +289,36 @@ function failurePatch(entry, error) {
     lastCheckedAt: new Date().toISOString(),
     failCount,
     lastError: reason,
+    ...NOT_FOUND_RESET,
     ...(gaveUp ? { state: 'gaveUp', cloudSynced: !entry.requestId } : {}),
+  };
+}
+
+/**
+ * 「以 TEMSIS 查不到案件」的那一次：累計連續次數，夠多次、跨夠多天、而且同一輪有別件查得到，
+ * 就標成 `missing`（紀錄表已不存在）不再追；否則照一般失敗累計與提醒。
+ *
+ * @param {import('./revisionTrack.mjs').RevisionEntry} entry
+ * @param {CaseNotFoundError} error
+ * @param {boolean} queryProven 同一輪是否有別件查得到
+ */
+function notFoundPatch(entry, error, queryProven) {
+  const now = new Date();
+  const counted = planNotFound(entry, now, UNLOCK.revision, queryProven);
+  const tracked = { notFoundCount: counted.notFoundCount, notFoundDays: counted.notFoundDays };
+  if (!counted.missing) return { ...failurePatch(entry, error), ...tracked };
+  log.warn(
+    `　TEMSIS ${maskCode(entry.temsis)}：連續 ${counted.notFoundCount} 次、跨 ${counted.notFoundDays.length} 天`
+      + '都查不到這張紀錄表（同一輪別件查得到，查詢本身沒壞），多半已被刪除，停止追蹤。'
+      + '網頁上會標成「系統查不到這張紀錄表」；如果其實還在，重新解鎖一次就會重新追蹤。',
+  );
+  return {
+    ...tracked,
+    lastCheckedAt: now.toISOString(),
+    failCount: (entry.failCount ?? 0) + 1,
+    lastError: error.message,
+    state: 'missing',
+    cloudSynced: !entry.requestId,
   };
 }
 
@@ -324,11 +383,26 @@ async function runWork(session, work, summary) {
     await updateTrackedEntry(TRACKER_FILE, keyOf(entry), patch);
     if (patch.state === 'compared') summary.compared += 1;
   }
+  const probe = { found: false };
+  /** 查不到的先擱著：等整輪跑完，才知道「同一輪有沒有別件查得到」。 */
+  const notFound = [];
   for (const entry of work.toCheck) {
-    const patch = await checkOne(session, entry).catch((error) => failurePatch(entry, error));
-    await updateTrackedEntry(TRACKER_FILE, keyOf(entry), patch);
     summary.checked += 1;
+    let patch;
+    try {
+      patch = await checkOne(session, entry, probe);
+    } catch (error) {
+      if (error instanceof CaseNotFoundError) {
+        notFound.push({ entry, error });
+        continue;
+      }
+      patch = failurePatch(entry, error);
+    }
+    await updateTrackedEntry(TRACKER_FILE, keyOf(entry), patch);
     if (patch.state === 'compared') summary.compared += 1;
+  }
+  for (const { entry, error } of notFound) {
+    await updateTrackedEntry(TRACKER_FILE, keyOf(entry), notFoundPatch(entry, error, probe.found));
   }
   log.info(`結案確認完成：查了 ${summary.checked} 件，其中 ${summary.compared} 件已結案並比對完。`);
 }

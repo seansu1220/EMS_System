@@ -166,6 +166,53 @@ export function padRange(range, days) {
 }
 
 /**
+ * @typedef {Object} QueryLimit 系統報表的查詢期間上限
+ * @property {number} maxMonthDiff 起訖日的「月份差」最多幾個月（9 月→11 月＝2）
+ * @property {number} maxDays 起訖日最多幾天（含頭尾）
+ */
+
+/** `YYYY-MM-DD` 換成從西元 0 年起算的月份序號（算月份差用）。 */
+function monthIndex(iso) {
+  return Number(iso.slice(0, 4)) * 12 + Number(iso.slice(5, 7)) - 1;
+}
+
+/**
+ * 查詢期間有沒有超過系統報表的上限（純函式，v1.65.0）。
+ *
+ * 使用者 2026-12-03 實測：選 9/20～12/3 查詢，頁面左上角顯示「本報表限制3個月的查詢區間」，
+ * 而且**不執行這次查詢**，畫面上留著別的結果。這段只有 75 天卻被擋，
+ * 所以系統應是用「跨了幾個月份」來算（9 月→12 月差 3 個月）。廠商的確切算法不得而知，
+ * 因此兩種算法都守：月份差、天數都不能超過。
+ *
+ * @param {MonthRange} range
+ * @param {QueryLimit} limit
+ * @returns {boolean}
+ */
+export function exceedsQueryLimit(range, limit) {
+  return monthIndex(range.end) - monthIndex(range.start) > limit.maxMonthDiff
+    || countRangeDays(range) > limit.maxDays;
+}
+
+/**
+ * 把迄日往前收，讓整段期間不超過系統上限；起日不動（回傳新物件，沒超過就原樣回傳）。
+ *
+ * 起日不動是因為要找的案件就在起日附近（例如結案後比對：案件日期前一天起），
+ * 收掉的是案件日期之後、本來就不會有這件的那幾天。
+ *
+ * @param {MonthRange} range
+ * @param {QueryLimit} limit
+ * @returns {MonthRange}
+ */
+export function clampEndToQueryLimit(range, limit) {
+  if (!exceedsQueryLimit(range, limit)) return range;
+  const lastMonth = monthIndex(range.start) + limit.maxMonthDiff;
+  const monthCap = getMonthRange(Math.floor(lastMonth / 12), (lastMonth % 12) + 1).end;
+  const dayCap = padRange({ label: '', start: range.start, end: range.start }, limit.maxDays - 1).end;
+  const end = [range.end, monthCap, dayCap].sort()[0];
+  return { ...range, end };
+}
+
+/**
  * 依系統日期元件的格式樣板輸出日期字串。
  *
  * 樣板沿用 My97DatePicker 的寫法（該系統的日期欄位就是用這套元件），支援：

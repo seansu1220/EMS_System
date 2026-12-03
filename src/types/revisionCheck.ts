@@ -76,8 +76,11 @@ export interface OpenRevisionCase {
   /** 救護科電腦最近一次確認結案狀態的時間；還沒確認過為空字串。 */
   lastCheckedAt: string;
   reason: string;
-  /** 追蹤狀態：`waiting` 等結案；`expired`、`gaveUp` 目前不會出現（見 TOOLS_SPEC 2.13），出現時照樣列出。 */
-  state: 'waiting' | 'expired' | 'gaveUp';
+  /**
+   * 追蹤狀態：`waiting` 等結案；`expired`、`gaveUp` 目前不會出現（見 TOOLS_SPEC 2.13），出現時照樣列出；
+   * `missing`＝系統查不到這張紀錄表（可能已刪除，v1.65.0），也列出來讓人確認。
+   */
+  state: 'waiting' | 'expired' | 'gaveUp' | 'missing';
 }
 
 /** 匯出過的一批（依申請時間的期間）目前的狀況（v1.42）。 */

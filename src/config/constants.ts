@@ -177,6 +177,7 @@ export const UNLOCK_REVISION_LABELS: Record<string, { label: string; tone: Tone 
   superseded: { label: '結案前又解鎖一次，改用下一次的備份比對', tone: 'slate' },
   expired: { label: '解鎖後太久沒結案，不再比對', tone: 'slate' },
   gaveUp: { label: '比對一直失敗，請自行到系統核對', tone: 'red' },
+  missing: { label: '系統查不到這張紀錄表（可能已刪除），已停止比對，請到系統確認', tone: 'red' },
 };
 
 /**

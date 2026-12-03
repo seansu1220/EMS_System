@@ -10,7 +10,7 @@
  *   連填入失敗的錯誤訊息也不印原值（`fillField` 的 `displayValue`）。
  */
 import { SITE, UNLOCK } from './config.mjs';
-import { formatDateForSite } from './dateRange.mjs';
+import { exceedsQueryLimit, formatDateForSite } from './dateRange.mjs';
 import { fillField, detectDateFormat } from './formFill.mjs';
 import { log } from './logger.mjs';
 import { getFrame, gotoMenuItem, stampContent, waitForContentReplaced } from './navigation.mjs';
@@ -72,6 +72,13 @@ async function findDateFields(page) {
  * @param {import('./dateRange.mjs').MonthRange} range
  */
 export async function applyDateRange(page, range) {
+  // 超過系統上限時系統不會執行查詢、畫面留著別的結果，後面讀到的會是別件（2026-12-03 實例），先講清楚。
+  if (exceedsQueryLimit(range, SITE.queryLimit)) {
+    log.warn(
+      `查詢期間 ${range.start} ~ ${range.end} 超過系統「限制 3 個月」的查詢區間，`
+        + '系統可能不執行這次查詢，查到的結果不可信',
+    );
+  }
   const fields = await findDateFields(page);
   const dateFormat = await detectDateFormat(content(page), fields.from, SITE.defaultDateFormat);
   await fillField(content(page), fields.from, formatDateForSite(range.start, dateFormat), '起日');

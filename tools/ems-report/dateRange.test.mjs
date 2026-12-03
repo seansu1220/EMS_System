@@ -13,6 +13,8 @@ import {
   buildCustomRange,
   countRangeDays,
   padRange,
+  exceedsQueryLimit,
+  clampEndToQueryLimit,
 } from './dateRange.mjs';
 
 test('parseUserDate 接受常見的幾種寫法', () => {
@@ -94,4 +96,28 @@ test('formatDateForSite 處理含時間的樣板（系統實際使用的格式�
   assert.ok(!formatDateForSite('2026-06-01', 'yyyy-MM-dd HH:mm:ss').includes('H'), '不可殘留樣板字元');
   // MM（月）與 mm（分）大小寫不同，不可互相污染
   assert.equal(formatDateForSite('2026-11-05', 'MM/dd HH:mm'), '11/05 00:00');
+});
+
+const QUERY_LIMIT = { maxMonthDiff: 2, maxDays: 89 };
+
+test('系統 3 個月上限：9/20～12/3 只有 75 天也算超過（跨 4 個月份，2026-12-03 實測會被擋）', () => {
+  assert.equal(exceedsQueryLimit({ label: '', start: '2026-09-20', end: '2026-12-03' }, QUERY_LIMIT), true);
+  // 解鎖的「近兩個月」（9/17～11/17）實際查得到，不能被判成超過。
+  assert.equal(exceedsQueryLimit({ label: '', start: '2026-09-17', end: '2026-11-17' }, QUERY_LIMIT), false);
+  assert.equal(exceedsQueryLimit({ label: '', start: '2026-11-30', end: '2026-12-03' }, QUERY_LIMIT), false);
+  // 月份差沒超過但天數超過（10/1～12/31＝92 天）也擋，兩種算法都守。
+  assert.equal(exceedsQueryLimit({ label: '', start: '2026-10-01', end: '2026-12-31' }, QUERY_LIMIT), true);
+  // 跨年也算得對：11 月→隔年 1 月差 2 個月。
+  assert.equal(exceedsQueryLimit({ label: '', start: '2026-11-15', end: '2027-01-10' }, QUERY_LIMIT), false);
+});
+
+test('收在上限內：起日不動、迄日往前收；沒超過就原樣回傳', () => {
+  const clamped = clampEndToQueryLimit({ label: 'x', start: '2026-09-20', end: '2026-12-03' }, QUERY_LIMIT);
+  assert.deepEqual(clamped, { label: 'x', start: '2026-09-20', end: '2026-11-30' });
+  assert.equal(exceedsQueryLimit(clamped, QUERY_LIMIT), false);
+  const byDays = clampEndToQueryLimit({ label: '', start: '2026-10-01', end: '2027-03-01' }, QUERY_LIMIT);
+  assert.equal(byDays.end, '2026-12-28');
+  assert.equal(exceedsQueryLimit(byDays, QUERY_LIMIT), false);
+  const inside = { label: '', start: '2026-11-30', end: '2026-12-03' };
+  assert.equal(clampEndToQueryLimit(inside, QUERY_LIMIT), inside);
 });

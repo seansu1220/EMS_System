@@ -4,6 +4,37 @@
 
 ---
 
+## 2026-12-03　小工具 v1.65.0／網頁 v1.44.0 結案後比對：查詢期間守系統 3 個月上限、一直查不到的標成「可能已刪除」
+
+### 問題描述
+早上的結案後比對有兩件一直比不成：
+- 9/21 龍岡91 那件（尾碼 4902）：每次都說「開到的紀錄表 TEMSIS（…3901）跟要比對的不一樣」，而且開到的那張每天不一樣（3101、3901），12/2 有一次還查不到。
+- 12/1 圳頂99 那件（尾碼 0903，解鎖原因「重複登打」）：12/1 晚上起每次都「以 TEMSIS 查不到案件」，連續 7 次，每次都警告。
+
+### 根本原因
+- 4902：查詢期間是「案件日期前一天～今天」＝9/20～12/3，只有 75 天，卻跨了 4 個月份，超過系統「本報表限制3個月的查詢區間」
+  （使用者實際到網頁上用同一段期間查才看到頁面左上角這句）。系統不執行這次查詢、畫面留著別的結果，程式讀到的第一列就是別件。
+  原本就有的「紀錄表 TEMSIS 要相同」防呆擋下了，才沒比錯件。
+- 0903：查詢期間只有 11/30～12/3，沒有超過上限；多半是重複登打的那張在解鎖後被分隊刪掉了，系統已經沒有這筆。
+  程式不設失敗上限（使用者 2026-11-03 指定一直追），所以每天一直警告。
+
+### 修改的檔案與內容
+- `tools/ems-report/dateRange.mjs`：新增純函式 `exceedsQueryLimit`（月份差、天數兩種算法都檢查）與 `clampEndToQueryLimit`（起日不動、迄日往前收）。
+- `tools/ems-report/config.mjs`：新增 `SITE.queryLimit`（月份差 ≤ 2、天數 ≤ 89）；`UNLOCK.revision` 新增 `missingAfterNotFound: 5`、`missingAfterDays: 2`。
+- `tools/ems-report/caseFlow.mjs`：`applyDateRange` 遇到超過上限的期間先警告「查到的結果不可信」（所有流程共用）。
+- `tools/ems-report/revisionTrack.mjs`：`buildRevisionQueryRange` 多一個 `limit` 參數，把迄日收在上限內；狀態新增 `missing`；
+  新增純函式 `planNotFound`（連續查不到的次數與天數，三個條件都成立才認定已不存在）與 `NOT_FOUND_MESSAGE_PREFIX`；追蹤清單多 `notFoundCount`、`notFoundDays`。
+- `tools/ems-report/revisionCheck.mjs`：查不到改丟 `CaseNotFoundError`；`runWork` 把查不到的擱到整輪跑完再判斷（同一輪有別件查得到才算數）；
+  新增 `notFoundPatch`，達到條件就標成 `missing`、停止追蹤並同步到雲端工單；查到或別種失敗時把查不到的計數歸零。
+- `tools/ems-report/revisionBatch.mjs`：未結案狀態加 `missing`。
+- `src/types/unlockRequest.ts`、`src/types/revisionCheck.ts`、`src/services/unlockRequestService.ts`、`src/config/constants.ts`：認得新狀態 `missing`，
+  顯示「系統查不到這張紀錄表（可能已刪除），已停止比對，請到系統確認」。
+- `src/lib/openRevisionLogic.ts`、`src/lib/reviewProgressLogic.ts`：`missing` 算沒了結，未結案清單照樣列出，備註寫清楚。
+- 測試：`dateRange.test.mjs`（9/20～12/3 算超過、近兩個月不算、收在上限內）、`revisionTrack.test.mjs`（查詢期間收斂、查不到的三個條件、舊紀錄補算）。
+- 規格書：`docs/TOOLS_SPEC.md` v1.65.0（2.13 步驟與特殊情況、1.8 踩過的坑）、`docs/SPEC.md` v1.44.0（狀態對照、未結案清單口徑、資料模型）。
+
+---
+
 ## 2026-12-02　小工具 v1.64.0 人工判定清單標出「分隊有申訴」的案件
 
 ### 問題描述

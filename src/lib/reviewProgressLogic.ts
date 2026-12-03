@@ -13,8 +13,8 @@ import type { UnlockRequest } from '../types/unlockRequest';
 import type { ReviewBatchProgress, ReviewProgress } from '../types/revisionCheck';
 import { toDateKey } from './revisionCheckLogic';
 
-/** 算未結案的追蹤狀態（與第一階段一致）。 */
-const OPEN_STATES: readonly string[] = ['waiting', 'expired', 'gaveUp'];
+/** 算未結案的追蹤狀態（與第一階段一致；`missing`＝系統查不到、可能已刪除，也算沒了結）。 */
+const OPEN_STATES: readonly string[] = ['waiting', 'expired', 'gaveUp', 'missing'];
 
 /** 批次名稱的格式 `{起日}至{迄日}`。 */
 const BATCH_NAME_PATTERN = /^(\d{4}-\d{2}-\d{2})至(\d{4}-\d{2}-\d{2})$/;

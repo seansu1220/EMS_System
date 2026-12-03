@@ -13,13 +13,14 @@
  */
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { padRange } from './dateRange.mjs';
+import { clampEndToQueryLimit, padRange } from './dateRange.mjs';
 
 /**
- * @typedef {'waiting'|'compared'|'superseded'|'expired'|'gaveUp'} RevisionState
+ * @typedef {'waiting'|'compared'|'superseded'|'expired'|'gaveUp'|'missing'} RevisionState
  *   `waiting`＝還沒結案，下次再查；`compared`＝已比對；
  *   `superseded`＝還沒等到這一版結案就又被解鎖了（有下一版），改拿下一版的備份來比；
- *   `expired`＝等太久都沒結案；`gaveUp`＝連續失敗太多次，要人來看
+ *   `expired`＝等太久都沒結案；`gaveUp`＝連續失敗太多次，要人來看；
+ *   `missing`＝以 TEMSIS 一直查不到這張紀錄表（多半是重複登打被刪掉了），停止追蹤（v1.65.0，見 `planNotFound`）
  */
 
 /**
@@ -49,6 +50,8 @@ import { padRange } from './dateRange.mjs';
  * @property {string} [requestedAt] 線上工單的申請時間（ISO，v1.62.0）：匯出解鎖修改紀錄時從雲端補讀記下，批次依它分；本機手動解鎖沒有
  * @property {string|null} [reviewBatch] 第一次列進哪一批第二階段報表（`{起日}至{迄日}`，v1.61.0）；還沒列過沒有這欄
  * @property {string|null} [reviewListedAt] 第一次列進那一批的時間（ISO）
+ * @property {number} [notFoundCount] 連續幾次「以 TEMSIS 查不到案件」（v1.65.0；查到或別種失敗就歸零）
+ * @property {string[]} [notFoundDays] 這一串「查不到」發生在哪幾天（本地 `YYYY-MM-DD`，不重複）
  */
 
 /**
@@ -204,17 +207,26 @@ export function localDateKey(date) {
  * 不沿用解鎖的「近兩個月」：解鎖之後可能過了很久才結案，到時案件已經掉出兩個月外，
  * 會被誤判成查無案件。案件日期從 TEMSIS 前 8 碼來，看不出來時才退回近兩個月。
  *
+ * ⚠ v1.65.0：給了 `limit` 就把迄日往前收在系統「限制 3 個月」以內（起日不動）。
+ * 舊版 9/21 的案件到 12/3 查的是 9/20～12/3，被系統擋下不執行，畫面留著別件，
+ * 每天開到的紀錄表 TEMSIS 都不一樣（使用者 2026-12-03 實測發現）。期間是依案件日期篩的，
+ * 收掉的是案件日期之後的那段，不影響查到這件。
+ *
  * @param {string} temsis
  * @param {Date} now
  * @param {(now: Date) => import('./dateRange.mjs').MonthRange} fallback 看不出案件日期時用的期間
+ * @param {import('./dateRange.mjs').QueryLimit} [limit] 系統的查詢期間上限（`SITE.queryLimit`）
  * @returns {import('./dateRange.mjs').MonthRange}
  */
-export function buildRevisionQueryRange(temsis, now, fallback) {
+export function buildRevisionQueryRange(temsis, now, fallback, limit) {
   const caseDate = temsisCaseDate(temsis);
   const today = localDateKey(now);
   if (!caseDate || caseDate > today) return fallback(now);
   const padded = padRange({ label: '', start: caseDate, end: today }, 1);
-  return { label: `${caseDate} 起至今`, start: padded.start, end: today };
+  const range = { label: `${caseDate} 起至今`, start: padded.start, end: today };
+  if (!limit) return range;
+  const clamped = clampEndToQueryLimit(range, limit);
+  return clamped.end === today ? clamped : { ...clamped, label: `${caseDate} 起（收在系統 3 個月上限內）` };
 }
 
 /**
@@ -476,6 +488,37 @@ export function knownVersionsOf(tracker, temsis) {
 export function pickSheetButton(row, marker) {
   if (!Array.isArray(row) || row.length === 0) return null;
   return row.find((button) => String(button?.text ?? '').includes(marker)) ?? row[0];
+}
+
+/** 「以 TEMSIS 查不到案件」錯誤訊息的開頭（舊紀錄沒有 `notFoundCount`，靠它從 `lastError` 補算）。 */
+export const NOT_FOUND_MESSAGE_PREFIX = '以 TEMSIS 查不到案件';
+
+/**
+ * 又一次「以 TEMSIS 查不到案件」：累計次數與天數，判斷要不要認定紀錄表已不存在（純函式，v1.65.0）。
+ *
+ * 使用者 2026-12-03：解鎖原因是「重複登打」的那張，分隊解鎖後多半直接刪掉，之後永遠查不到，
+ * 不該每天一直警告。但「查不到」也可能只是一時的（2026-12-02 就有一件正常的案子查不到過一次），
+ * 所以三個條件都要成立才停：
+ *   1. 連續 `missingAfterNotFound` 次查不到（中間只要查到一次或出現別種錯誤就歸零）
+ *   2. 這一串跨了至少 `missingAfterDays` 個不同的日子（監看「立即比對」一小時內就能按好幾次，不能只看次數）
+ *   3. `queryProven`：同一輪裡至少有別件查得到——證明查詢本身是好的，不是整個查詢頁壞了
+ *
+ * 舊紀錄沒有 `notFoundCount`：`lastError` 是查不到的話，就把 `failCount` 當成已累計的次數（天數從現在開始算）。
+ *
+ * @param {RevisionEntry} entry
+ * @param {Date} now
+ * @param {{missingAfterNotFound: number, missingAfterDays: number}} config
+ * @param {boolean} queryProven 同一輪是否有別件查得到
+ * @returns {{notFoundCount: number, notFoundDays: string[], missing: boolean}}
+ */
+export function planNotFound(entry, now, config, queryProven) {
+  const legacyCount = String(entry.lastError ?? '').startsWith(NOT_FOUND_MESSAGE_PREFIX) ? (entry.failCount ?? 0) : 0;
+  const notFoundCount = (entry.notFoundCount ?? legacyCount) + 1;
+  const notFoundDays = [...new Set([...(entry.notFoundDays ?? []), localDateKey(now)])].slice(-10);
+  const missing = queryProven
+    && notFoundCount >= config.missingAfterNotFound
+    && notFoundDays.length >= config.missingAfterDays;
+  return { notFoundCount, notFoundDays, missing };
 }
 
 /**

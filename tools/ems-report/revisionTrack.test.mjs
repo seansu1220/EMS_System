@@ -14,6 +14,7 @@ import {
   shouldBackupRequest,
   buildBackupRemark,
   buildRevisionQueryRange,
+  planNotFound,
   countDueToday,
   createDailyTrigger,
   createEntry,
@@ -206,4 +207,35 @@ test('比對規則升版：只挑兩份檔都在、規則版本較舊的已比�
   // 規則再升版時，之前失敗過的會再試一次
   assert.deepEqual(pickStaleComparisons(tracker, 3).map((entry) => entry.temsis), ['1', '2', '5']);
   assert.deepEqual(pickStaleComparisons(tracker, 1), []);
+});
+
+test('結案後比對的查詢期間收在系統 3 個月上限內：9/21 的案件到 12/3 查 9/20～11/30', () => {
+  const limit = { maxMonthDiff: 2, maxDays: 89 };
+  const now = new Date(2026, 11, 3, 8, 0);
+  const range = buildRevisionQueryRange('2026092110100309514902', now, (date) => getRecentRange(2, date), limit);
+  assert.equal(range.start, '2026-09-20');
+  assert.equal(range.end, '2026-11-30');
+  // 近期的案件不受影響，迄日仍是今天。
+  const recent = buildRevisionQueryRange('2026120110100314210903', now, (date) => getRecentRange(2, date), limit);
+  assert.deepEqual([recent.start, recent.end], ['2026-11-30', '2026-12-03']);
+});
+
+test('一直查不到：連續夠多次、跨夠多天、同一輪有別件查得到，才認定紀錄表已不存在', () => {
+  const config = { missingAfterNotFound: 5, missingAfterDays: 2 };
+  const day1 = new Date(2026, 11, 2, 9, 0);
+  const day2 = new Date(2026, 11, 3, 9, 0);
+  const base = { notFoundCount: 4, notFoundDays: ['2026-12-02'] };
+  // 次數到了但都在同一天：不算（「立即比對」一小時內就能按好幾次）。
+  assert.equal(planNotFound(base, day1, config, true).missing, false);
+  // 跨到第二天、次數到了、查詢本身是好的：認定已不存在。
+  assert.deepEqual(planNotFound(base, day2, config, true), {
+    notFoundCount: 5, notFoundDays: ['2026-12-02', '2026-12-03'], missing: true,
+  });
+  // 同一輪沒有任何一件查得到：可能是查詢頁壞了，不認定。
+  assert.equal(planNotFound(base, day2, config, false).missing, false);
+  // 舊紀錄沒有 notFoundCount：lastError 是查不到的話，把 failCount 當已累計的次數。
+  const legacy = planNotFound({ failCount: 7, lastError: '以 TEMSIS 查不到案件（查詢期間 2026-11-30 ~ 2026-12-03）' }, day2, config, true);
+  assert.deepEqual([legacy.notFoundCount, legacy.notFoundDays, legacy.missing], [8, ['2026-12-03'], false]);
+  // 上一次是別種錯誤：從 1 開始算。
+  assert.equal(planNotFound({ failCount: 5, lastError: '開到的紀錄表 TEMSIS 不一樣' }, day2, config, true).notFoundCount, 1);
 });

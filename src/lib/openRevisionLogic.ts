@@ -7,7 +7,7 @@
  *
  * 篩選口徑與救護科電腦的 `tools/ems-report/revisionBatch.mjs` 一致：
  * v1.42 起依**申請時間**（工單 `requestedAt`，本機時區）判斷、起訖日都含（使用者 2026-12-02：依申請解鎖的時間比較好分別）；
- * 追蹤狀態 waiting／expired／gaveUp 算未結案；superseded（結案前又解鎖一次的舊版）不列，以最後一次解鎖為準。
+ * 追蹤狀態 waiting／expired／gaveUp／missing（系統查不到、可能已刪除）算未結案；superseded（結案前又解鎖一次的舊版）不列，以最後一次解鎖為準。
  * 11 月申請的不管多久才結案都屬於 11 月那批：還沒結案的就在 11 月的清單裡催。
  * ⚠️ 不經網頁的本機手動解鎖沒有工單，這份清單看不到（救護科電腦的第二階段摘要才算得到）。
  */
@@ -22,7 +22,7 @@ import { toDateKey } from './revisionCheckLogic';
 export const OPEN_REVISION_COLUMNS: readonly string[] = ['編號', 'TEMSIS', '分隊', '申請時間', '解鎖時間', '申請事由', '備註'];
 
 /** 算未結案的追蹤狀態。 */
-const OPEN_STATES: readonly OpenRevisionCase['state'][] = ['waiting', 'expired', 'gaveUp'];
+const OPEN_STATES: readonly OpenRevisionCase['state'][] = ['waiting', 'expired', 'gaveUp', 'missing'];
 
 /** Excel 欄寬（字寬單位）的上下限：太窄看不到、太寬要一直往右捲。 */
 const COLUMN_WIDTH = { min: 8, max: 50, padding: 2 } as const;
@@ -75,6 +75,7 @@ export function formatDateTime(iso: string): string {
 export function openRevisionNote(item: OpenRevisionCase): string {
   if (item.state === 'expired') return '解鎖太久沒結案，已停止追蹤';
   if (item.state === 'gaveUp') return '比對一直失敗，請到系統核對';
+  if (item.state === 'missing') return '系統查不到這張紀錄表（可能已刪除），請到系統確認';
   return item.lastCheckedAt ? '' : '還沒確認過結案狀態';
 }
 

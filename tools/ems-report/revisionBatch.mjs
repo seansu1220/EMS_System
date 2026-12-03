@@ -20,8 +20,11 @@
  */
 import { loadTracker, localDateKey, saveTracker } from './revisionTrack.mjs';
 
-/** 算未結案的追蹤狀態（`expired`、`gaveUp` 目前不會出現，見 TOOLS_SPEC 2.13，出現時照樣算）。 */
-export const OPEN_STATES = ['waiting', 'expired', 'gaveUp'];
+/**
+ * 算未結案的追蹤狀態（`expired`、`gaveUp` 目前不會出現，見 TOOLS_SPEC 2.13，出現時照樣算）。
+ * `missing`（v1.65.0，系統查不到這張紀錄表、可能已刪除）也算：沒比對到就是還沒了結，留在清單上讓人確認。
+ */
+export const OPEN_STATES = ['waiting', 'expired', 'gaveUp', 'missing'];
 
 /**
  * @typedef {Object} BatchSelection 某一批要列的案件
