@@ -1,7 +1,8 @@
 /**
- * 管理員給本機監看的請求（立即比對 v1.37、匯出解鎖修改紀錄 v1.38）的讀寫。不依賴 React。
+ * 管理員給本機監看的請求（立即比對 v1.37）的讀寫。不依賴 React。
+ * v1.46 起網頁拿掉「匯出解鎖修改紀錄」（第二階段）面板，這裡只剩立即比對。
  *
- * 每種請求只有一份文件 `unlockControl/{revisionCheck|revisionReport}`。權限由 Firestore Security Rules 強制：
+ * 每種請求只有一份文件 `unlockControl/{revisionCheck}`。權限由 Firestore Security Rules 強制：
  * - 只有管理員送得出請求（使用者 2026-11-03 指定：按鈕只有管理員看得到）
  * - 本機監看（一般使用者身分的程式帳號）只能回寫處理狀態，動不了請求欄位
  */
@@ -12,14 +13,11 @@ import type { AppUser } from '../types/user';
 import type {
   ControlBase,
   ControlStatus,
-  DateRange,
   RevisionCheckControl,
-  RevisionReportControl,
 } from '../types/revisionCheck';
 
 /** 文件 ID（每種只有一份）。 */
 const REVISION_CHECK_DOC_ID = 'revisionCheck';
-const REVISION_REPORT_DOC_ID = 'revisionReport';
 
 /** Firestore Timestamp / 字串 → ISO 字串。 */
 function toIso(value: unknown): string {
@@ -109,35 +107,4 @@ export function subscribeRevisionCheck(
  */
 export function requestRevisionCheck(user: AppUser): Promise<void> {
   return sendControlRequest(REVISION_CHECK_DOC_ID, user);
-}
-
-/** 訂閱「匯出解鎖修改紀錄」的狀態。 */
-export function subscribeRevisionReport(
-  onData: (control: RevisionReportControl | null) => void,
-  onError: (error: Error) => void,
-): () => void {
-  return subscribeControl(
-    REVISION_REPORT_DOC_ID,
-    (stored) => ({
-      ...toControlBase(stored),
-      rangeStart: stored.rangeStart ?? '',
-      rangeEnd: stored.rangeEnd ?? '',
-      fileName: stored.fileName ?? '',
-      openCount: toCount(stored.openCount),
-      closedCount: toCount(stored.closedCount),
-      changedCount: toCount(stored.changedCount),
-      addedCount: toCount(stored.addedCount),
-      errorMessage: stored.errorMessage ?? '',
-    }),
-    onData,
-    onError,
-  );
-}
-
-/**
- * 送出「匯出解鎖修改紀錄」請求（救護科電腦的監看程式下一輪就在本機產出 Excel）。
- * @throws 寫入失敗時（含權限不足、日期區間不合法）
- */
-export function requestRevisionReport(user: AppUser, range: DateRange): Promise<void> {
-  return sendControlRequest(REVISION_REPORT_DOC_ID, user, { rangeStart: range.start, rangeEnd: range.end });
 }

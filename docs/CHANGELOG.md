@@ -4,6 +4,47 @@
 
 ---
 
+## 2026-12-03　網頁 v1.46.0／小工具 v1.67.0 解鎖工單：申請人欄、每月自動鎖定、比對只留未結案清單、分隊未結案提醒
+
+> 版號跳過 v1.45／v1.66.0：那兩個版號已被今天撤回的「暫停解鎖已結案」用過，避免查歷史時混淆。
+
+### 問題描述
+使用者 2026-12-03 提出四項：
+1. 解鎖申請表多一個「申請人」欄位。
+2. 每月 1 日 9 點之後，自動不開放前一個月以前的案件申請解鎖，不必再手動選鎖定月份。
+3. 比對只留第一階段（未結案清單）：之後改成月底要求結案、次月 1 日中午前一定要全部結案。
+4. 同仁送出解鎖後，依案件的分隊跳出提醒：這個分隊還有幾件尚未結案，並列出那些 TEMSIS。
+   分隊以「救護科電腦找到救護紀錄表時讀到的派遣分隊」為準（使用者選定）。
+
+### 根本原因
+- 分隊帳號常是多人共用，工單只記帳號名稱，看不出實際是誰申請的。
+- 鎖定時段原本只能由救護科管理者每月手動往後推。
+- 第二階段（匯出已結案修改內容、佐證審核）不再使用。
+- 帳號沒有分隊資料，而且分隊帳號依安全規則只讀得到自己送的工單，網頁端算不出同分隊還有哪些案件沒結案。
+
+### 修改的檔案與內容
+- **申請人**：`src/types/unlockRequest.ts` 工單新增 `applicantName`；`src/services/unlockRequestService.ts` 的 `createUnlockRequests` 改收
+  `UnlockRequestInput`（含申請人），新增純函式 `validateApplicantName`（必填、最多 30 字 `UNLOCK_APPLICANT_MAX_LENGTH`）；
+  `src/pages/UnlockPage.tsx` 表單加必填「申請人」（送出後不清空），清單的申請人欄所有角色都顯示（看得到全部的人另以小字標帳號）。
+  `firebase/firestore.rules` 建立時檢查 `applicantName` 為 1～30 字，回寫結果不可改。
+- **每月自動鎖定**：`src/config/constants.ts` 新增 `UNLOCK_AUTO_LOCK`（台灣時間 UTC+8、9 點）；`src/lib/unlockLockLogic.ts` 新增
+  `autoLockedThroughMonth`、`effectiveLockedThroughMonth`（手動與自動取較晚者），`planUnlock` 不准解開自動鎖定範圍；
+  解鎖頁每分鐘重算、頁首改說明「每月 1 日上午 9 點起…」；`UnlockLockPanel` 顯示自動鎖到哪個月。
+  安全規則新增 `autoLockedThroughMonth()`（伺服器時間往回推 1 小時所在月份的前一個月），`temsisInLockedPeriod` 手動或自動任一涵蓋即鎖。
+  本機工具 `tools/ems-report/unlockQueue.mjs` 拿單時同樣取較晚者（`UNLOCK.lock.autoLock`），讀不到雲端設定時自動鎖定照樣生效。
+- **比對只留未結案清單**：解鎖頁「比對與匯出」拿掉第二階段面板，刪除 `src/components/RevisionReportPanel.tsx`、`src/lib/reviewProgressLogic.ts`，
+  `revisionCheckService` 拿掉 `subscribeRevisionReport`／`requestRevisionReport`、型別拿掉 `RevisionReportControl` 與審核進度型別；
+  `OpenRevisionPanel` 標題改成「下載未結案清單」。頁首加紅字結案期限 `UNLOCK_CLOSE_DEADLINE_TEXT`。本機工具的第二階段與捷徑保留不動。
+- **分隊未結案提醒**：本機工具 `saveResult` 回寫前，讀得到派遣分隊就查同分隊 `waiting`／`expired` 的工單，
+  把其他 TEMSIS 寫進 `result.squadOpenCases`（純函式 `selectSquadOpenTemsis`；設定 `UNLOCK.lock.squadOpenStates`）。
+  網頁新增 `src/lib/squadReminderLogic.ts`（挑選：自己送的、處理完 24 小時內、這台電腦沒跳過的；同分隊取最新一張）、
+  `src/components/SquadOpenReminderDialog.tsx`（對話框列出 TEMSIS 與結案期限）、`src/services/squadReminderSeenStore.ts`（已提醒的工單 ID 存 localStorage）；
+  結果欄也顯示同一份名單。
+- **測試**：`scripts/rules.test.mjs` 的月份改依現在時間計算，新增自動鎖定、申請人、回寫名單等測項（165 項全過）；
+  `tools/ems-report/unlockQueue.test.mjs` 新增自動鎖定邊界（1 日 9 點前後、跨年、UTC 還在前一天）與同分隊名單測試。
+- **規格書**：`docs/SPEC.md` v1.46.0（2.8、3）、`docs/TOOLS_SPEC.md` v1.67.0（5.2、5.5）。
+- ⚠ 救護科電腦要更新到這一版，提醒名單與拿單時的自動鎖定才會生效；網頁與安全規則部署後送單就會擋。
+
 ## 2026-12-03　撤回「暫停解鎖已結案的救護紀錄表」（小工具 v1.66.0／網頁 v1.45.0、v1.45.1）
 
 ### 問題描述

@@ -22,6 +22,9 @@
  * 7. **鎖定時段**（v1.32）：案件月份（TEMSIS 前 6 碼）在鎖定月份（含）以前的工單誰都送不出去
  *    （尚未設定時預設鎖到 2026-09）；只有管理員與救護科管理者能改鎖定時段，且不可刪除。
  *    v1.33 起管理員與救護科管理者帶 `lockBypass: true` 可不受鎖定限制，其他人不能帶、也不能事後改成 true。
+ *    v1.46 起每月 1 日台灣時間 9 點自動鎖上個月（含）以前，與手動設定取較晚者；
+ *    測試的月份一律依「現在」計算（`AUTO_LOCKED_MONTH`），哪一天跑都成立。
+ * 8. **申請人姓名**（v1.46）：送單必填、最多 30 字，回寫結果時不可竄改。
  */
 import { readFileSync } from 'node:fs';
 import {
@@ -45,6 +48,30 @@ import {
 } from 'firebase/firestore';
 
 const ADMIN_EMAIL = 'seansu1220@gmail.com';
+
+/** `YYYY-MM` 往後（負數往前）推幾個月。 */
+function shiftMonth(monthKey, delta) {
+  const [year, month] = monthKey.split('-').map(Number);
+  const index = year * 12 + (month - 1) + delta;
+  return `${Math.floor(index / 12)}-${String((index % 12) + 1).padStart(2, '0')}`;
+}
+
+/**
+ * 現在每月自動鎖定到哪個月（含）：台灣時間往回推 9 小時所在月份的前一個月。
+ * ⚠️ 須與規則的 autoLockedThroughMonth()、src/lib/unlockLockLogic.ts 同算法。
+ */
+const AUTO_LOCKED_MONTH = (() => {
+  const shifted = new Date(Date.now() + (8 - 9) * 3_600_000);
+  const month = `${shifted.getUTCFullYear()}-${String(shifted.getUTCMonth() + 1).padStart(2, '0')}`;
+  return shiftMonth(month, -1);
+})();
+/** 自動鎖定之後的第一個月（＝目前還開放申請的月份）。 */
+const OPEN_MONTH = shiftMonth(AUTO_LOCKED_MONTH, 1);
+
+/** 造一個落在某月份的 22 碼 TEMSIS（尾碼用來區分同月份的不同件）。 */
+function temsisOf(monthKey, tail) {
+  return `${monthKey.replace('-', '')}0110100310${String(tail).padStart(4, '0')}`;
+}
 const PROJECT_ID = 'ems-rules-test';
 
 const testEnv = await initializeTestEnvironment({
@@ -141,6 +168,7 @@ await seed(async (db) => {
     reason: '處置漏填',
     requestedBy: 'unlocker-uid',
     requestedByName: '某分隊',
+    applicantName: '王小明',
     requestedAt: '2026-08-06T01:00:00.000Z',
     status: 'pending',
     result: null,
@@ -150,6 +178,7 @@ await seed(async (db) => {
     reason: '別隊送的',
     requestedBy: 'member-uid',
     requestedByName: '同事',
+    applicantName: '同事',
     requestedAt: '2026-08-06T02:00:00.000Z',
     status: 'pending',
     result: null,
@@ -329,10 +358,11 @@ await check(
   '解鎖專用帳號可送出自己的解鎖工單',
   assertSucceeds(
     addDoc(collection(unlocker, 'unlockRequests'), {
-      temsis: '2026100110100310380001',
+      temsis: temsisOf(OPEN_MONTH, 1),
       reason: '補登處置',
       requestedBy: 'unlocker-uid',
       requestedByName: '某分隊',
+      applicantName: '王小明',
       requestedAt: '2026-08-06T03:00:00.000Z',
       status: 'pending',
       result: null,
@@ -343,10 +373,11 @@ await check(
   '不可冒用他人名義送工單',
   assertFails(
     addDoc(collection(unlocker, 'unlockRequests'), {
-      temsis: '2026100110100310380002',
+      temsis: temsisOf(OPEN_MONTH, 2),
       reason: '冒名',
       requestedBy: 'member-uid',
       requestedByName: '同事',
+      applicantName: '王小明',
       requestedAt: '2026-08-06T03:00:00.000Z',
       status: 'pending',
       result: null,
@@ -357,10 +388,11 @@ await check(
   '不可直接送一張「已解鎖」的假工單',
   assertFails(
     addDoc(collection(unlocker, 'unlockRequests'), {
-      temsis: '2026100110100310380003',
+      temsis: temsisOf(OPEN_MONTH, 3),
       reason: '假的',
       requestedBy: 'unlocker-uid',
       requestedByName: '某分隊',
+      applicantName: '王小明',
       requestedAt: '2026-08-06T03:00:00.000Z',
       status: 'unlocked',
       result: null,
@@ -437,10 +469,11 @@ await check(
   '待審核帳號不可送出解鎖工單',
   assertFails(
     addDoc(collection(pending, 'unlockRequests'), {
-      temsis: '2026100110100310380004',
+      temsis: temsisOf(OPEN_MONTH, 4),
       reason: '還沒核准',
       requestedBy: 'pending-uid',
       requestedByName: '待審核者',
+      applicantName: '王小明',
       requestedAt: '2026-08-06T03:00:00.000Z',
       status: 'pending',
       result: null,
@@ -457,6 +490,7 @@ function lockTestRequest(uid, temsis, lockBypass = false) {
     reason: '鎖定時段測試',
     requestedBy: uid,
     requestedByName: '測試',
+    applicantName: '測試人員',
     requestedAt: '2026-11-03T01:00:00.000Z',
     status: 'pending',
     result: null,
@@ -526,16 +560,18 @@ await check(
   assertFails(setDoc(doc(unlocker, 'unlockPolicy/main'), lockPolicy('unlocker-uid', null))),
 );
 await check(
-  '救護科管理者可鎖到 115 年 10 月',
-  assertSucceeds(setDoc(doc(emsManager, 'unlockPolicy/main'), lockPolicy('ems-manager-uid', '2026-10'))),
+  '救護科管理者可手動鎖到比自動更晚的月份',
+  assertSucceeds(setDoc(doc(emsManager, 'unlockPolicy/main'), lockPolicy('ems-manager-uid', OPEN_MONTH))),
 );
 await check(
-  '鎖到 10 月後：10 月的案件不能送',
-  assertFails(addDoc(collection(unlocker, 'unlockRequests'), lockTestRequest('unlocker-uid', '2026103110100310380001'))),
+  '手動鎖到比自動更晚時：手動鎖定的那個月不能送',
+  assertFails(addDoc(collection(unlocker, 'unlockRequests'), lockTestRequest('unlocker-uid', temsisOf(OPEN_MONTH, 11)))),
 );
 await check(
-  '鎖到 10 月後：11 月的案件可以送',
-  assertSucceeds(addDoc(collection(unlocker, 'unlockRequests'), lockTestRequest('unlocker-uid', '2026110110100310380001'))),
+  '手動鎖到比自動更晚時：再下一個月可以送',
+  assertSucceeds(
+    addDoc(collection(unlocker, 'unlockRequests'), lockTestRequest('unlocker-uid', temsisOf(shiftMonth(OPEN_MONTH, 1), 12))),
+  ),
 );
 await check(
   '救護科管理者不可寫不合法的月份',
@@ -554,8 +590,68 @@ await check(
   assertSucceeds(setDoc(doc(admin, 'unlockPolicy/main'), lockPolicy('admin-uid', null))),
 );
 await check(
-  '全部解除後：以前的月份也可以送',
-  assertSucceeds(addDoc(collection(unlocker, 'unlockRequests'), lockTestRequest('unlocker-uid', '2025120110100310380002'))),
+  '手動全部解除後：還開放的月份可以送',
+  assertSucceeds(addDoc(collection(unlocker, 'unlockRequests'), lockTestRequest('unlocker-uid', temsisOf(OPEN_MONTH, 13)))),
+);
+await check(
+  '手動全部解除後：每月自動鎖定的月份（上個月）仍不能送',
+  assertFails(
+    addDoc(collection(unlocker, 'unlockRequests'), lockTestRequest('unlocker-uid', temsisOf(AUTO_LOCKED_MONTH, 14))),
+  ),
+);
+await check(
+  '手動全部解除後：更早的月份也仍被自動鎖定',
+  assertFails(
+    addDoc(collection(unlocker, 'unlockRequests'), lockTestRequest('unlocker-uid', temsisOf(shiftMonth(AUTO_LOCKED_MONTH, -5), 15))),
+  ),
+);
+await check(
+  '自動鎖定的月份：管理員帶 lockBypass 仍可送',
+  assertSucceeds(
+    addDoc(collection(admin, 'unlockRequests'), lockTestRequest('admin-uid', temsisOf(AUTO_LOCKED_MONTH, 16), true)),
+  ),
+);
+
+// ── 5.2 申請人姓名（v1.46）──
+await check(
+  '沒填申請人不能送',
+  assertFails(
+    addDoc(collection(unlocker, 'unlockRequests'), {
+      ...lockTestRequest('unlocker-uid', temsisOf(OPEN_MONTH, 21)),
+      applicantName: '',
+    }),
+  ),
+);
+await check(
+  '沒帶申請人欄位不能送',
+  assertFails(
+    addDoc(
+      collection(unlocker, 'unlockRequests'),
+      (({ applicantName: _omitted, ...rest }) => rest)(lockTestRequest('unlocker-uid', temsisOf(OPEN_MONTH, 22))),
+    ),
+  ),
+);
+await check(
+  '申請人超過 30 字不能送',
+  assertFails(
+    addDoc(collection(unlocker, 'unlockRequests'), {
+      ...lockTestRequest('unlocker-uid', temsisOf(OPEN_MONTH, 23)),
+      applicantName: '名'.repeat(31),
+    }),
+  ),
+);
+await check(
+  '回寫結果時不可改申請人',
+  assertFails(updateDoc(doc(member, 'unlockRequests/req-mine'), { applicantName: '別人' })),
+);
+await check(
+  '回寫結果可帶分隊未結案名單',
+  assertSucceeds(
+    updateDoc(doc(member, 'unlockRequests/req-mine'), {
+      status: 'unlocked',
+      result: { squad: '大湳分隊', squadOpenCases: [temsisOf(OPEN_MONTH, 31)] },
+    }),
+  ),
 );
 await check('鎖定時段連管理員也不可刪除', assertFails(deleteDoc(doc(admin, 'unlockPolicy/main'))));
 await check(

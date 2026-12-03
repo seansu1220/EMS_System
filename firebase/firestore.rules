@@ -142,9 +142,23 @@ service cloud.firestore {
       return exists(unlockPolicyPath()) ? get(unlockPolicyPath()).data.lockedThroughMonth : '2026-09';
     }
 
+    // 每月自動鎖定（v1.46，使用者 2026-12-03 指定）：每月 1 日台灣時間 09:00 起，上個月（含）以前一律不受理。
+    // 算法：台灣時間（UTC+8）往回推 9 小時＝伺服器時間（UTC）往回推 1 小時，落在哪個月，它的前一個月就是答案。
+    // ⚠️ 須與 src/lib/unlockLockLogic.ts 的 autoLockedThroughMonth()、
+    //    tools/ems-report/unlockQueue.mjs 的 autoLockedThroughMonth() 算法相同
+    //    （時差與幾點起鎖見 src/config/constants.ts 的 UNLOCK_AUTO_LOCK）。
+    function autoLockedThroughMonth() {
+      let shifted = request.time - duration.value(1, 'h');
+      let year = shifted.month() == 1 ? shifted.year() - 1 : shifted.year();
+      let month = shifted.month() == 1 ? 12 : shifted.month() - 1;
+      return string(year) + '-' + (month < 10 ? '0' + string(month) : string(month));
+    }
+
+    // 手動鎖定與每月自動鎖定，任一個涵蓋到這個月份就算鎖定。
     function temsisInLockedPeriod(temsis) {
       let cutoff = lockedThroughMonth();
-      return cutoff != null && temsis[0:4] + '-' + temsis[4:6] <= cutoff;
+      let caseMonth = temsis[0:4] + '-' + temsis[4:6];
+      return caseMonth <= autoLockedThroughMonth() || (cutoff != null && caseMonth <= cutoff);
     }
 
     match /unlockPolicy/{policyId} {
@@ -231,8 +245,12 @@ service cloud.firestore {
       // TEMSIS 至少 6 碼才判得出月份；落在鎖定時段內的不收（v1.32 起）。
       // 例外（v1.33，使用者 2026-11-03 指定）：管理員與救護科管理者不受鎖定限制，
       // 他們送的工單帶 lockBypass == true；這個旗標只有他們能設，其他人帶了一律拒絕。
+      // 申請人姓名（v1.46）：必填、最多 30 字（⚠️ 須與 constants.ts 的 UNLOCK_APPLICANT_MAX_LENGTH 一致）。
       allow create: if isApproved()
         && request.resource.data.requestedBy == request.auth.uid
+        && request.resource.data.applicantName is string
+        && request.resource.data.applicantName.size() > 0
+        && request.resource.data.applicantName.size() <= 30
         && request.resource.data.status == 'pending'
         && request.resource.data.temsis is string
         && request.resource.data.temsis.size() >= 6
@@ -240,13 +258,14 @@ service cloud.firestore {
         && (request.resource.data.get('lockBypass', false) == true
           || !temsisInLockedPeriod(request.resource.data.temsis));
 
-      // 只有業務人員能回寫結果，且不可竄改申請內容（TEMSIS、事由、申請人、申請時間）。
+      // 只有業務人員能回寫結果，且不可竄改申請內容（TEMSIS、事由、申請帳號、申請人姓名、申請時間）。
       // lockBypass 只有管理員／救護科管理者能改（管理員「重新送單」會設成 true）——
       // 否則一般使用者（本機工具的身分）就能把鎖定時段內的舊工單偷偷放行。
       allow update: if isStaff()
         && request.resource.data.temsis == resource.data.temsis
         && request.resource.data.reason == resource.data.reason
         && request.resource.data.requestedBy == resource.data.requestedBy
+        && request.resource.data.get('applicantName', '') == resource.data.get('applicantName', '')
         && request.resource.data.requestedAt == resource.data.requestedAt
         && (request.resource.data.get('lockBypass', false) == resource.data.get('lockBypass', false)
           || isLockManager());

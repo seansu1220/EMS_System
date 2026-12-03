@@ -210,6 +210,35 @@ export const TEMSIS_CODE_LENGTH = 22;
  */
 export const UNLOCK_LOCK_DEFAULT_THROUGH_MONTH = '2026-09';
 
+/**
+ * 每月自動鎖定（v1.46，使用者 2026-12-03 指定）：**每月 1 日台灣時間 09:00 起**，
+ * 上個月（含）以前的案件自動不受理解鎖申請，不必再到「鎖定時段」手動選。
+ * 與手動設定的鎖定月份取**較晚**的那個生效。
+ *
+ * 一律以台灣時間（UTC+8）計算，不看瀏覽器時區——安全規則只有伺服器時間（UTC），兩邊要算出同一個月份。
+ * ⚠️ 須與 `firebase/firestore.rules` 的 `autoLockedThroughMonth()`、
+ * `tools/ems-report/config.mjs` 的 `UNLOCK.lock.autoLock` 一致（規則裡日固定是 1 日）。
+ */
+export const UNLOCK_AUTO_LOCK = { utcOffsetHours: 8, hour: 9 } as const;
+
+/**
+ * 解鎖後的結案期限（使用者 2026-12-03 指定）：月底要求結案，最遲次月 1 日中午前全部結案。
+ * 跳出「還有幾件未結案」提醒時一併告訴同仁。
+ */
+export const UNLOCK_CLOSE_DEADLINE_TEXT = '請於每月最後一天完成修改並結案，最遲次月 1 日中午 12 點前必須全部結案。';
+
+/** 申請人姓名的長度上限（v1.46；安全規則同步限制）。 */
+export const UNLOCK_APPLICANT_MAX_LENGTH = 30;
+
+/**
+ * 「分隊還有幾件未結案」提醒（v1.46）：處理完成多久以內的工單才跳出對話框。
+ * 太舊的不跳——換一台電腦登入時，不該把幾天前看過的提醒全部再跳一次（結果欄仍看得到）。
+ */
+export const UNLOCK_SQUAD_REMINDER_POPUP_HOURS = 24;
+
+/** 已經跳過提醒的工單 ID 存在瀏覽器的哪個鍵（同一台電腦不重複跳）。 */
+export const UNLOCK_SQUAD_REMINDER_SEEN_KEY = 'ems.unlockSquadReminderSeen';
+
 /** 鎖定時段的月份選單從民國幾年開始列（太早的年份不會有人要申請解鎖）。 */
 export const UNLOCK_LOCK_FIRST_ROC_YEAR = 110;
 

@@ -54,6 +54,15 @@ export interface UnlockRequestResult {
   processedAt: string;
   /** 執行者的顯示名稱（是誰在電腦前跑的）。 */
   processedBy: string;
+  /**
+   * 同一個派遣分隊**解鎖後還沒結案**的其他案件 TEMSIS（v1.46，本機工具 v1.67.0）。
+   *
+   * 救護科電腦找到救護紀錄表、讀到派遣分隊時，順便查同分隊追蹤狀態為「等結案」「太久沒結案」的工單，
+   * 寫在這裡讓申請人的頁面跳出提醒（使用者 2026-12-03 指定）——分隊帳號依安全規則只讀得到自己送的工單，
+   * 只能由看得到全部的救護科電腦算好帶回來。是**處理當下**的快照，之後結案不會回頭更新。
+   * 舊版工具或讀不到分隊為 null；查過但沒有未結案為空陣列。
+   */
+  squadOpenCases: string[] | null;
 }
 
 /**
@@ -110,8 +119,13 @@ export interface UnlockRequest {
   reason: string;
   /** 申請人 uid。 */
   requestedBy: string;
-  /** 申請人顯示名稱（存下來，看清單時不必再查 users）。 */
+  /** 申請帳號的顯示名稱（存下來，看清單時不必再查 users）。 */
   requestedByName: string;
+  /**
+   * 申請人姓名（v1.46，使用者 2026-12-03 指定）：送單時必填，填實際申請的同仁——
+   * 分隊帳號常是多人共用，光看帳號不知道是誰申請的。v1.46 以前的工單沒有，為空字串。
+   */
+  applicantName: string;
   /** 申請時間（ISO 字串）。 */
   requestedAt: string;
   /** 目前狀態。 */
@@ -136,6 +150,8 @@ export interface UnlockRequestInput {
   temsisList: string[];
   /** 申請事由（同一批共用）。 */
   reason: string;
+  /** 申請人姓名（同一批共用）。 */
+  applicantName: string;
 }
 
 /** 一筆落在鎖定時段內的 TEMSIS 編號（送出前的檢查結果）。 */

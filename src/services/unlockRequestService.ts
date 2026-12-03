@@ -24,7 +24,12 @@ import {
   type QueryDocumentSnapshot,
 } from 'firebase/firestore';
 import { db } from '../lib/firebase';
-import { COLLECTIONS, TEMSIS_CODE_LENGTH, UNLOCK_REQUEST_MAX_BATCH } from '../config/constants';
+import {
+  COLLECTIONS,
+  TEMSIS_CODE_LENGTH,
+  UNLOCK_APPLICANT_MAX_LENGTH,
+  UNLOCK_REQUEST_MAX_BATCH,
+} from '../config/constants';
 import { canManageUnlockLock } from '../lib/permissions';
 import { formatRocMonth, isTemsisLocked } from '../lib/unlockLockLogic';
 import type { AppUser } from '../types/user';
@@ -33,6 +38,7 @@ import type {
   TemsisLengthError,
   TemsisLockedError,
   UnlockRequest,
+  UnlockRequestInput,
   UnlockRequestResult,
   UnlockRequestRevision,
   UnlockRevisionState,
@@ -70,6 +76,12 @@ function mapRevision(value: unknown): UnlockRequestRevision | null {
   };
 }
 
+/** `result.squadOpenCases` → 字串陣列；不是陣列（舊版工具沒寫）為 null。 */
+function mapSquadOpenCases(value: unknown): string[] | null {
+  if (!Array.isArray(value)) return null;
+  return value.filter((item): item is string => typeof item === 'string' && item !== '');
+}
+
 /** 將 Firestore 文件轉為強型別工單。 */
 function mapRequest(snapshot: QueryDocumentSnapshot<DocumentData>): UnlockRequest {
   const data = snapshot.data();
@@ -80,6 +92,7 @@ function mapRequest(snapshot: QueryDocumentSnapshot<DocumentData>): UnlockReques
     reason: data.reason ?? '',
     requestedBy: data.requestedBy ?? '',
     requestedByName: data.requestedByName ?? '',
+    applicantName: typeof data.applicantName === 'string' ? data.applicantName : '',
     requestedAt: toIso(data.requestedAt),
     status: data.status ?? 'pending',
     lockBypass: data.lockBypass === true,
@@ -91,6 +104,7 @@ function mapRequest(snapshot: QueryDocumentSnapshot<DocumentData>): UnlockReques
           detail: result.detail ?? '',
           processedAt: toIso(result.processedAt),
           processedBy: result.processedBy ?? '',
+          squadOpenCases: mapSquadOpenCases(result.squadOpenCases),
         }
       : null,
     revision: mapRevision(data.revision),
@@ -159,23 +173,40 @@ export function describeTemsisLockedError({ temsis, lockedThroughMonth }: Temsis
 }
 
 /**
+ * 檢查申請人姓名（純函式）：必填、不可超過長度上限。
+ *
+ * @returns 錯誤訊息；沒問題回傳 null
+ */
+export function validateApplicantName(applicantName: string): string | null {
+  const trimmed = applicantName.trim();
+  if (trimmed === '') return '請填寫申請人姓名。';
+  if (trimmed.length > UNLOCK_APPLICANT_MAX_LENGTH) {
+    return `申請人姓名最多 ${UNLOCK_APPLICANT_MAX_LENGTH} 個字。`;
+  }
+  return null;
+}
+
+/**
  * 送出一批解鎖工單（一個 TEMSIS 一張工單，方便逐筆回報結果）。
  *
  * 管理員與救護科管理者**不受鎖定時段限制**（使用者 2026-11-03 指定）：
  * 他們送的工單一律帶 `lockBypass: true`，本機工具拿單時也不會把它標成「時段已鎖定」。
  *
- * @param user 申請人（顯示名稱會一併存下，看清單時不必再查 users）
- * @param lockedThroughMonth 目前的鎖定時段（含）；null＝沒有鎖定
+ * @param user 送單的帳號（顯示名稱會一併存下，看清單時不必再查 users）
+ * @param input TEMSIS 清單、事由與申請人姓名（v1.46 起必填，分隊帳號常是多人共用）
+ * @param lockedThroughMonth 目前**實際生效**的鎖定時段（含，手動與每月自動取較晚者）；null＝沒有鎖定
  * @returns 實際建立的工單數
- * @throws 清單為空、超過單次上限、有編號長度不對、落在鎖定時段（非管理者）、或寫入失敗時
+ * @throws 清單為空、超過單次上限、有編號長度不對、沒填申請人、落在鎖定時段（非管理者）、或寫入失敗時
  */
 export async function createUnlockRequests(
   user: AppUser,
-  temsisList: string[],
-  reason: string,
+  input: UnlockRequestInput,
   lockedThroughMonth: MonthKey | null,
 ): Promise<number> {
+  const { temsisList, reason } = input;
   if (temsisList.length === 0) throw new Error('請至少填入一個 TEMSIS 編號。');
+  const applicantError = validateApplicantName(input.applicantName);
+  if (applicantError) throw new Error(applicantError);
   if (temsisList.length > UNLOCK_REQUEST_MAX_BATCH) {
     throw new Error(
       `一次最多送 ${UNLOCK_REQUEST_MAX_BATCH} 筆，這次有 ${temsisList.length} 筆。`
@@ -198,6 +229,7 @@ export async function createUnlockRequests(
         reason: reason.trim(),
         requestedBy: user.uid,
         requestedByName: user.displayName || user.email,
+        applicantName: input.applicantName.trim(),
         requestedAt: serverTimestamp(),
         status: 'pending',
         result: null,

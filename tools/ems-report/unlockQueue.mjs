@@ -64,6 +64,55 @@ export function isTemsisInLockedPeriod(temsis, lockedThroughMonth) {
 }
 
 /**
+ * 每月自動鎖定到哪個月（含）（純函式，網頁 v1.46，使用者 2026-12-03 指定）：
+ * 每月 1 日台灣時間 09:00 起鎖上個月（含）以前；1 日 9 點前還是只鎖到上上個月。
+ *
+ * 算法：現在換成台灣時間再往回推 `hour` 小時，落在哪個月，它的前一個月就是答案。
+ * 一律用 UTC 換算固定時差、不看這台電腦的時區，結果才跟安全規則一模一樣。
+ * ⚠ 須與網頁 `src/lib/unlockLockLogic.ts` 的 `autoLockedThroughMonth()`、
+ *   `firebase/firestore.rules` 的 `autoLockedThroughMonth()` 算法相同。
+ *
+ * @param {Date} now
+ * @param {{utcOffsetHours: number, hour: number}} [rule]
+ * @returns {string} 西元 `YYYY-MM`
+ */
+export function autoLockedThroughMonth(now, rule = UNLOCK.lock.autoLock) {
+  const shifted = new Date(now.getTime() + (rule.utcOffsetHours - rule.hour) * 3_600_000);
+  const month = shifted.getUTCMonth() + 1;
+  const previousYear = month === 1 ? shifted.getUTCFullYear() - 1 : shifted.getUTCFullYear();
+  const previousMonth = month === 1 ? 12 : month - 1;
+  return `${previousYear}-${String(previousMonth).padStart(2, '0')}`;
+}
+
+/**
+ * 實際生效的鎖定月份：雲端手動設定與每月自動鎖定取**較晚**的那個（純函式）。
+ *
+ * @param {string|null} manual 雲端手動鎖到哪個月；null＝沒有手動鎖定（或讀不到）
+ * @param {Date} now
+ * @returns {string} 西元 `YYYY-MM`
+ */
+export function effectiveLockedThroughMonth(manual, now) {
+  const auto = autoLockedThroughMonth(now);
+  return manual !== null && manual > auto ? manual : auto;
+}
+
+/**
+ * 同分隊「解鎖後尚未結案」的 TEMSIS（純函式，網頁 v1.46）：追蹤狀態在 `states` 內、
+ * 不是這次處理的這一件，去重後依編號排序。
+ *
+ * @param {{temsis: string, revisionState: string|null}[]} requests 同分隊的工單
+ * @param {string} excludeTemsis 這次處理的 TEMSIS（不列自己）
+ * @param {readonly string[]} [states] 算「未結案」的追蹤狀態
+ * @returns {string[]}
+ */
+export function selectSquadOpenTemsis(requests, excludeTemsis, states = UNLOCK.lock.squadOpenStates) {
+  const open = requests
+    .filter((request) => request.temsis && request.temsis !== excludeTemsis && states.includes(request.revisionState))
+    .map((request) => request.temsis);
+  return [...new Set(open)].sort();
+}
+
+/**
  * 這張工單是否要因鎖定時段而**不去解鎖**（純函式）。
  *
  * 管理員與救護科管理者送的、或管理員重新送單的工單帶 `lockBypass`，
@@ -310,10 +359,10 @@ async function readPendingRequests(session) {
 }
 
 /**
- * 讀雲端的鎖定時段（鎖定到哪個月，含）。
+ * 讀雲端**手動設定**的鎖定時段（鎖定到哪個月，含）。
  *
  * 還沒有人設定過就用 `UNLOCK.lock.defaultThroughMonth`。
- * 讀取失敗只警告、當作沒有鎖定：網頁送出時安全規則已經擋過一次，
+ * 讀取失敗只警告、當作沒有手動鎖定（每月自動鎖定照樣生效）：網頁送出時安全規則已經擋過一次，
  * 這裡只是補「鎖定前就排隊」的那幾張，不值得因此讓整批解鎖停擺。
  *
  * @param {QueueSession} session
@@ -326,7 +375,7 @@ async function readLockedThroughMonth(session) {
     const value = snapshot.data().lockedThroughMonth;
     return typeof value === 'string' ? value : null;
   } catch (error) {
-    log.warn(`讀取鎖定時段失敗，這一輪不檢查鎖定時段（unlockQueue.readLockedThroughMonth）：${error.message}`);
+    log.warn(`讀取鎖定時段失敗，這一輪只套用每月自動鎖定（unlockQueue.readLockedThroughMonth）：${error.message}`);
     return null;
   }
 }
@@ -343,8 +392,8 @@ async function readLockedThroughMonth(session) {
  * @returns {Promise<QueueRequest[]>}
  */
 export async function settleLockedRequests(session, requests) {
-  const lockedThroughMonth = await readLockedThroughMonth(session);
-  if (lockedThroughMonth === null) return requests;
+  // 手動設定與每月自動鎖定（每月 1 日 9 點起鎖上個月）取較晚者，v1.67.0。
+  const lockedThroughMonth = effectiveLockedThroughMonth(await readLockedThroughMonth(session), new Date());
 
   const remaining = [];
   for (const request of requests) {
@@ -404,6 +453,32 @@ export async function resetToPending(session, requestId) {
 }
 
 /**
+ * 查同分隊「解鎖後尚未結案」的其他案件，帶回網頁提醒申請人（v1.67.0，網頁 v1.46）。
+ *
+ * 分隊帳號依安全規則只讀得到自己送的工單，只有這支程式（一般使用者身分）看得到全部，所以在這裡算好帶回去。
+ * 查不到或讀不到分隊回傳 null（網頁就不提醒）：這只是提醒，不值得因此讓結果回寫失敗。
+ *
+ * @param {QueueSession} session
+ * @param {string|null|undefined} squad 這次讀到的派遣分隊
+ * @param {string} excludeTemsis 這次處理的 TEMSIS
+ * @returns {Promise<string[]|null>}
+ */
+async function readSquadOpenCases(session, squad, excludeTemsis) {
+  if (!squad) return null;
+  try {
+    const snapshot = await getDocs(query(collection(session.db, COLLECTION), where('result.squad', '==', squad)));
+    const requests = snapshot.docs.map((item) => {
+      const stored = item.data();
+      return { temsis: stored.temsis ?? '', revisionState: stored.revision?.state ?? null };
+    });
+    return selectSquadOpenTemsis(requests, excludeTemsis);
+  } catch (error) {
+    log.warn(`查同分隊未結案案件失敗，這一筆不帶提醒（unlockQueue.readSquadOpenCases）：${error.message}`);
+    return null;
+  }
+}
+
+/**
  * 把解鎖結果回寫工單。
  *
  * @param {QueueSession} session
@@ -412,6 +487,7 @@ export async function resetToPending(session, requestId) {
  * @returns {Promise<boolean>} 是否寫入成功
  */
 export async function saveResult(session, requestId, outcome) {
+  const squadOpenCases = await readSquadOpenCases(session, outcome.squad, outcome.temsis ?? '');
   try {
     await updateDoc(doc(session.db, COLLECTION, requestId), {
       status: toQueueStatus(outcome.status),
@@ -422,6 +498,8 @@ export async function saveResult(session, requestId, outcome) {
         detail: outcome.detail ?? '',
         processedAt: new Date().toISOString(),
         processedBy: session.displayName,
+        // 同分隊解鎖後還沒結案的其他案件（網頁跳出提醒用，v1.67.0）；讀不到分隊為 null。
+        squadOpenCases,
       },
       // 解鎖前備份成功的話，順便寫上「已備份第幾版、等結案後比對」（v1.54.0）。
       // 沒有備份的一律寫 null：管理員「重新送單」後再跑一次，舊的那一版不該還掛著。

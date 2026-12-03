@@ -582,6 +582,18 @@ export const UNLOCK = {
      *   `firebase/firestore.rules` 的 `lockedThroughMonth()` 一致。
      */
     defaultThroughMonth: '2026-09',
+    /**
+     * 每月自動鎖定（網頁 v1.46，使用者 2026-12-03 指定）：每月 1 日台灣時間 09:00 起，
+     * 上個月（含）以前一律當作鎖定，與雲端手動設定取較晚者。
+     * ⚠ 須與網頁 `src/config/constants.ts` 的 `UNLOCK_AUTO_LOCK`、
+     *   `firebase/firestore.rules` 的 `autoLockedThroughMonth()` 一致（規則裡日固定是 1 日）。
+     */
+    autoLock: { utcOffsetHours: 8, hour: 9 },
+    /**
+     * 回寫結果時，同分隊追蹤狀態是這幾種的工單算「解鎖後尚未結案」，帶回網頁提醒申請人（網頁 v1.46）。
+     * `gaveUp`（比對失敗、不知道結案沒）與 `missing`（系統查不到、可能已刪除）分隊無從結案，不列。
+     */
+    squadOpenStates: ['waiting', 'expired'],
   },
 
   /** 案件列表功能在左側選單的文字。 */

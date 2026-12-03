@@ -9,7 +9,15 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { isRevisionCheckPending, isTemsisInLockedPeriod, shouldSettleAsLocked, toQueueStatus } from './unlockQueue.mjs';
+import {
+  autoLockedThroughMonth,
+  effectiveLockedThroughMonth,
+  isRevisionCheckPending,
+  isTemsisInLockedPeriod,
+  selectSquadOpenTemsis,
+  shouldSettleAsLocked,
+  toQueueStatus,
+} from './unlockQueue.mjs';
 import { runUnlockFlow } from './unlock.mjs';
 
 test('解鎖成功對應到網頁的「已解鎖」', () => {
@@ -110,4 +118,61 @@ test('立即比對：按了還沒人處理過＝待處理', () => {
 test('立即比對：處理過的那一次不再重做，之後再按才算新的', () => {
   assert.equal(isRevisionCheckPending({ requestedAtMs: 1000, handledRequestAtMs: 1000 }), false);
   assert.equal(isRevisionCheckPending({ requestedAtMs: 2000, handledRequestAtMs: 1000 }), true);
+});
+
+// ── 每月自動鎖定（v1.67.0，網頁 v1.46）──
+// 台灣時間 = UTC+8：12/1 09:00 台灣＝12/1 01:00Z。
+
+test('每月自動鎖定：1 日 9 點前只鎖到上上個月', () => {
+  assert.equal(autoLockedThroughMonth(new Date('2026-12-01T00:59:59Z')), '2026-10');
+});
+
+test('每月自動鎖定：1 日 9 點整起鎖上個月', () => {
+  assert.equal(autoLockedThroughMonth(new Date('2026-12-01T01:00:00Z')), '2026-11');
+});
+
+test('每月自動鎖定：月中照樣鎖上個月', () => {
+  assert.equal(autoLockedThroughMonth(new Date('2026-12-15T06:00:00Z')), '2026-11');
+});
+
+test('每月自動鎖定：跨年——1 月 1 日 9 點起鎖去年 12 月', () => {
+  assert.equal(autoLockedThroughMonth(new Date('2027-01-01T01:00:00Z')), '2026-12');
+  assert.equal(autoLockedThroughMonth(new Date('2027-01-01T00:30:00Z')), '2026-11');
+});
+
+test('每月自動鎖定：台灣已經是 1 日、但 UTC 還在上個月最後一天時也算對', () => {
+  // 台灣 12/1 08:00＝11/30 24:00Z 前一刻：還沒到 9 點，只鎖到 10 月。
+  assert.equal(autoLockedThroughMonth(new Date('2026-11-30T23:59:00Z')), '2026-10');
+});
+
+test('實際生效的鎖定：手動與自動取較晚者', () => {
+  const now = new Date('2026-12-15T06:00:00Z');
+  assert.equal(effectiveLockedThroughMonth(null, now), '2026-11');
+  assert.equal(effectiveLockedThroughMonth('2026-09', now), '2026-11');
+  assert.equal(effectiveLockedThroughMonth('2026-12', now), '2026-12');
+});
+
+// ── 同分隊未結案名單（v1.67.0）──
+
+test('同分隊未結案：只列等結案、太久沒結案的，不列自己、去重、排序', () => {
+  const requests = [
+    { temsis: '2026112010100310380003', revisionState: 'waiting' },
+    { temsis: '2026112010100310380001', revisionState: 'expired' },
+    { temsis: '2026112010100310380003', revisionState: 'waiting' },
+    { temsis: '2026112010100310380009', revisionState: 'waiting' },
+    { temsis: '2026112010100310380004', revisionState: 'compared' },
+    { temsis: '2026112010100310380005', revisionState: 'superseded' },
+    { temsis: '2026112010100310380006', revisionState: 'missing' },
+    { temsis: '2026112010100310380007', revisionState: 'gaveUp' },
+    { temsis: '2026112010100310380008', revisionState: null },
+    { temsis: '', revisionState: 'waiting' },
+  ];
+  assert.deepEqual(selectSquadOpenTemsis(requests, '2026112010100310380009'), [
+    '2026112010100310380001',
+    '2026112010100310380003',
+  ]);
+});
+
+test('同分隊未結案：沒有就回空陣列', () => {
+  assert.deepEqual(selectSquadOpenTemsis([], '2026112010100310380001'), []);
 });

@@ -7,7 +7,7 @@
  * 取 TEMSIS 前 4 碼與第 5～6 碼組成 `YYYY-MM`，跟鎖定月份做**字串大小比較**。
  * 規則語言沒辦法解析日期，三邊都用同一種字串比法，才不會網頁說可以、規則卻擋下。
  */
-import { ROC_YEAR_OFFSET } from '../config/constants';
+import { ROC_YEAR_OFFSET, UNLOCK_AUTO_LOCK } from '../config/constants';
 import type { MonthKey } from '../types/unlockPolicy';
 
 /** 西元年月 → `YYYY-MM`。 */
@@ -93,17 +93,58 @@ export function planLock(
  *
  * 鎖定是連續的一段（某月以前全部），沒辦法只開中間某個月；
  * 解鎖某個月＝這個月以後全部開放，以前的維持鎖定。
+ * 每月自動鎖定的月份（v1.46）不能用這個按鈕解開：規則一定擋，按了只會讓人以為開放了。
  *
+ * @param autoLocked 目前自動鎖定到哪個月（含），見 {@link autoLockedThroughMonth}
  * @returns 新的鎖定月份（選的月份的前一個月），或錯誤訊息
  */
 export function planUnlock(
   current: MonthKey | null,
   chosen: MonthKey,
+  autoLocked: MonthKey,
 ): { ok: true; next: MonthKey } | { ok: false; message: string } {
+  if (chosen <= autoLocked) {
+    return {
+      ok: false,
+      message: `${formatRocMonth(chosen)}是每月自動鎖定的範圍（目前自動鎖到 ${formatRocMonth(autoLocked)}），`
+        + '不能解開；真的要解鎖請由管理員或救護科管理者代送（不受鎖定限制）。',
+    };
+  }
   if (current === null || chosen > current) {
     return { ok: false, message: `${formatRocMonth(chosen)}本來就沒有鎖定。` };
   }
   return { ok: true, next: previousMonthKey(chosen) };
+}
+
+/**
+ * 每月自動鎖定到哪個月（含）（v1.46，使用者 2026-12-03 指定）：
+ * 每月 1 日台灣時間 `hour` 點起，鎖上個月（含）以前；1 日 `hour` 點前還是只鎖到上上個月。
+ *
+ * 算法：把現在換成台灣時間再往回推 `hour` 小時，落在哪個月，它的前一個月就是答案。
+ * 一律用 UTC 換算固定時差、不看執行環境的時區，結果才會跟安全規則（只有 UTC 伺服器時間）一模一樣。
+ * ⚠️ 須與 `firebase/firestore.rules` 的 `autoLockedThroughMonth()`、
+ * `tools/ems-report/unlockQueue.mjs` 的 `autoLockedThroughMonth()` 算法相同。
+ *
+ * @param now 現在時間
+ * @param rule 時差與幾點起鎖（預設取 `UNLOCK_AUTO_LOCK`）
+ */
+export function autoLockedThroughMonth(
+  now: Date,
+  rule: { utcOffsetHours: number; hour: number } = UNLOCK_AUTO_LOCK,
+): MonthKey {
+  const shifted = new Date(now.getTime() + (rule.utcOffsetHours - rule.hour) * 3_600_000);
+  return previousMonthKey(toMonthKey(shifted.getUTCFullYear(), shifted.getUTCMonth() + 1));
+}
+
+/**
+ * 實際生效的鎖定月份：手動設定與每月自動鎖定取**較晚**的那個（純函式）。
+ *
+ * @param manual 救護科手動鎖到哪個月；null＝沒有手動鎖定
+ * @param now 現在時間
+ */
+export function effectiveLockedThroughMonth(manual: MonthKey | null, now: Date): MonthKey {
+  const auto = autoLockedThroughMonth(now);
+  return manual !== null && manual > auto ? manual : auto;
 }
 
 /** 月份選單用的民國年清單（由新到舊）。 */

@@ -3,10 +3,14 @@
  *
  * 以月份為單位：鎖定到某個月＝那個月（含）以前的案件，任何人都不能再申請解鎖。
  * 判斷是否可以鎖、解鎖後退到哪個月都在 `lib/unlockLockLogic`，這裡只負責顯示與按鈕。
+ *
+ * v1.46 起每月 1 日 9 點**自動**鎖上個月（含）以前（使用者 2026-12-03：之後不用手動選），
+ * 這裡的手動設定只在要鎖得比自動更晚時才需要；自動鎖定的範圍不能用「解鎖」解開。
  */
 import { useState } from 'react';
 import { setLockedThroughMonth } from '../services/unlockPolicyService';
 import {
+  autoLockedThroughMonth,
   formatRocMonth,
   monthKeyOf,
   parseMonthKey,
@@ -15,7 +19,7 @@ import {
   rocYearOptions,
   toMonthKey,
 } from '../lib/unlockLockLogic';
-import { ROC_YEAR_OFFSET, UNLOCK_LOCK_FIRST_ROC_YEAR } from '../config/constants';
+import { ROC_YEAR_OFFSET, UNLOCK_AUTO_LOCK, UNLOCK_LOCK_FIRST_ROC_YEAR } from '../config/constants';
 import type { AppUser } from '../types/user';
 import type { MonthKey, UnlockPolicy } from '../types/unlockPolicy';
 import { Button, Card, ErrorBanner, INPUT_CLASS } from './ui';
@@ -31,14 +35,15 @@ function formatUpdatedAt(iso: string): string {
     + `${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
-/** 目前鎖定狀態的一句話。 */
+/** 手動鎖定狀態的一句話。 */
 function describePolicy(policy: UnlockPolicy): string {
-  if (policy.lockedThroughMonth === null) return '目前沒有鎖定。';
-  return `目前鎖定：${formatRocMonth(policy.lockedThroughMonth)}（含）以前。`;
+  if (policy.lockedThroughMonth === null) return '手動鎖定：沒有。';
+  return `手動鎖定：${formatRocMonth(policy.lockedThroughMonth)}（含）以前。`;
 }
 
-export function UnlockLockPanel({ user, policy }: { user: AppUser; policy: UnlockPolicy }) {
-  const thisMonth = monthKeyOf(new Date());
+export function UnlockLockPanel({ user, policy, now }: { user: AppUser; policy: UnlockPolicy; now: Date }) {
+  const thisMonth = monthKeyOf(now);
+  const autoLocked = autoLockedThroughMonth(now);
   // 預設選在目前鎖定的月份（沒有鎖定時選這個月），鎖下一個月或解鎖都只要動一格。
   const initial = parseMonthKey(policy.lockedThroughMonth ?? thisMonth) ?? parseMonthKey(thisMonth);
   const [rocYear, setRocYear] = useState((initial?.year ?? 0) - ROC_YEAR_OFFSET);
@@ -80,7 +85,7 @@ export function UnlockLockPanel({ user, policy }: { user: AppUser; policy: Unloc
   }
 
   function handleUnlock() {
-    const plan = planUnlock(policy.lockedThroughMonth, chosen);
+    const plan = planUnlock(policy.lockedThroughMonth, chosen, autoLocked);
     if (!plan.ok) {
       setError(plan.message);
       return;
@@ -99,7 +104,12 @@ export function UnlockLockPanel({ user, policy }: { user: AppUser; policy: Unloc
     <Card className="space-y-3 border-amber-200 bg-amber-50/40">
       <div>
         <h2 className="text-base font-semibold text-slate-800">鎖定時段</h2>
-        <p className="mt-1 text-sm text-slate-700">{describePolicy(policy)}</p>
+        <p className="mt-1 text-sm text-slate-700">
+          每月自動鎖定：每月 1 日 {UNLOCK_AUTO_LOCK.hour} 點起鎖上個月（含）以前，目前自動鎖到 {formatRocMonth(autoLocked)}（含）。
+        </p>
+        <p className="text-sm text-slate-700">
+          {describePolicy(policy)}（兩者取較晚的生效；只有要鎖得比自動更晚時才需要手動設定）
+        </p>
         {!policy.isDefault && (
           <p className="text-xs text-slate-400">
             {policy.updatedByName || '（未記錄）'} {updatedAt} 修改
