@@ -21,10 +21,6 @@ test('本來就沒鎖對應到「本來就沒鎖」，不可以算成失敗', ()
   assert.equal(toQueueStatus('無需處理'), 'noAction');
 });
 
-test('已結案暫停解鎖對應到 closedDisabled，不可以算成失敗（v1.66.0）', () => {
-  assert.equal(toQueueStatus('不開放解鎖'), 'closedDisabled');
-});
-
 test('需人工處理、查無案件、失敗，對申請人來說都是「需人工處理」', () => {
   for (const status of ['需人工處理', '查無案件', '失敗']) {
     assert.equal(toQueueStatus(status), 'failed', `${status} 應該對應 failed`);

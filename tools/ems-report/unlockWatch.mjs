@@ -111,14 +111,11 @@ export function refreshQueryRange(session, now = new Date()) {
  * 監看一律以正式模式跑（`dryRun: false`），真的出現它們代表有別的地方不對勁，
  * 這時多檢查一次登入反而是對的。
  *
- * `不開放解鎖`（v1.66.0）也算處理到了：要進到案件內部、親眼看到鎖頭才判得出來，不會是掉線的假象。
- *
  * @param {string} status `UnlockOutcome.status`
  * @returns {boolean}
  */
 export function isHandledOutcome(status) {
-  return status === '已解鎖' || status === '已解除佔用' || status === '無需處理'
-    || status === '不開放解鎖';
+  return status === '已解鎖' || status === '已解除佔用' || status === '無需處理';
 }
 
 /**

@@ -52,10 +52,8 @@ import {
 /**
  * @typedef {Object} UnlockOutcome
  * @property {string} temsis 使用者輸入的 TEMSIS（顯示時會遮蔽）
- * @property {'已解鎖'|'已定位'|'已解除佔用'|'已定位佔用'|'無需處理'|'不開放解鎖'|'查無案件'
+ * @property {'已解鎖'|'已定位'|'已解除佔用'|'已定位佔用'|'無需處理'|'查無案件'
  *   |'需人工處理'|'失敗'} status
- *   `不開放解鎖`＝定位到有鎖頭（已結案）的那一張，但解鎖已結案紀錄表目前暫停開放
- *   （`UNLOCK.closedRecord.enabled`，v1.66.0），沒有備份、也沒有按解鎖；
  *   `已解除佔用`＝紀錄表沒有鎖頭，卡住的原因是**被線上使用佔用**，已刪掉那筆佔用紀錄
  *   （第二種解鎖路徑，見 `onlineUsage.mjs`）；`已定位佔用`＝試跑模式下找到了該刪的那一列；
  *   `無需處理`＝紀錄表沒有鎖頭，**而且線上使用狀況裡也沒有佔用紀錄**，這筆真的不用動；
@@ -773,25 +771,6 @@ async function trackForRevision(outcome, requestId) {
 }
 
 /**
- * 解鎖已結案紀錄表暫停開放時，把「已定位」改成「不開放解鎖」（純函式，方便測試）。
- *
- * 使用者 2026-12-03 指定：先把解鎖已結案的鎖起來，只開放解鎖被裝置卡住的部分。
- * 「已定位」＝找到了有鎖頭（已結案）的那一張、下一步就要備份並按「調整為未結案」，
- * 所以只要攔這一個狀態；沒鎖頭（`無需處理` → 接著去解除裝置佔用）的完全不受影響。
- *
- * @param {UnlockOutcome} outcome 會被就地更新
- * @param {boolean} closedRecordEnabled `UNLOCK.closedRecord.enabled`
- * @returns {boolean} 這一筆是否被擋下
- */
-export function applyClosedRecordPolicy(outcome, closedRecordEnabled) {
-  if (closedRecordEnabled || outcome.status !== '已定位') return false;
-  outcome.status = '不開放解鎖';
-  outcome.detail = `${outcome.detail}；這張已結案（有鎖頭），解鎖已結案的紀錄表目前暫停開放，`
-    + '沒有備份、也沒有解鎖';
-  return true;
-}
-
-/**
  * 處理一筆 TEMSIS。
  * @param {{dryRun: boolean, requestId?: string|null, skipBackup?: boolean}} options dryRun＝true 時只定位，不按下解鎖；
  *   `requestId`＝線上工單的文件 ID（結案後比對的結果要寫回那張工單）；
@@ -823,11 +802,6 @@ async function processTemsis(context, page, temsis, range, options) {
         log.warn('讀不到出勤車輛，請依實際欄名調整 config.mjs 的 UNLOCK.caseColumns：');
         log.info(`　案件內部表格的欄位：${caseRow.headers.join('｜') || '(讀不到表格)'}`);
       }
-    }
-
-    // 解鎖已結案的紀錄表暫停開放時（v1.66.0），定位到了也不動手：不備份、不按解鎖。
-    if (applyClosedRecordPolicy(outcome, UNLOCK.closedRecord.enabled)) {
-      log.info(`${maskCode(temsis)}：${outcome.detail}`);
     }
 
     // 只有明確定位到目標才會動手；其餘狀態一律略過，交給人處理。
@@ -989,8 +963,8 @@ export function printUnlockSummary(outcomes, options = {}) {
     const line = `${pad(outcome.caseDate ?? '日期讀不到', 22)}${pad(vehicle, 20)}`
       + `${maskCode(outcome.temsis)}　${outcome.status}　${outcome.detail}`;
     if (SUCCESS_STATUSES.has(outcome.status)) log.ok(line);
-    // 「無需處理」是正常結果（那張本來就沒鎖），「不開放解鎖」是照設定停手，都不擺成警告。
-    else if (outcome.status === '無需處理' || outcome.status === '不開放解鎖') log.info(line);
+    // 「無需處理」是正常結果（那張本來就沒鎖），用一般訊息呈現，不擺成警告。
+    else if (outcome.status === '無需處理') log.info(line);
     else log.warn(line);
   }
 
@@ -1000,13 +974,11 @@ export function printUnlockSummary(outcomes, options = {}) {
   const usageCleared = countOf('已解除佔用');
   const usageLocated = countOf('已定位佔用');
   const noAction = countOf('無需處理');
-  const closedBlocked = countOf('不開放解鎖');
   // 「需要人接手的」＝扣掉成功的、也扣掉本來就沒鎖的。這個數字才代表「有問題」，
   // 混進「本來就沒鎖」會讓一次順利的執行看起來像是出了狀況（使用者 2026-08-06 指正）。
   const needsAttention =
-    outcomes.length - unlocked - located - usageCleared - usageLocated - noAction - closedBlocked;
-  const noActionNote = (noAction > 0 ? `、本來就沒鎖也沒被佔用 ${noAction} 筆（不需動作）` : '')
-    + (closedBlocked > 0 ? `、已結案（暫停解鎖，未動作）${closedBlocked} 筆` : '');
+    outcomes.length - unlocked - located - usageCleared - usageLocated - noAction;
+  const noActionNote = noAction > 0 ? `、本來就沒鎖也沒被佔用 ${noAction} 筆（不需動作）` : '';
   // 第二條路徑（刪線上使用佔用）另外報一個數字：它跟「按調整為未結案」是兩回事，
   // 併在同一個數字裡的話，事後要回頭核對會分不出到底動了哪一種。
   const usageNote = usageCleared > 0 ? `、解除線上佔用 ${usageCleared} 筆` : '';

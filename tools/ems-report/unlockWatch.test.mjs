@@ -234,7 +234,6 @@ test('兩條解鎖路徑的成功狀態都算「真的處理到了」', () => {
   assert.equal(isHandledOutcome('已解鎖'), true, '按「調整為未結案」那條路');
   assert.equal(isHandledOutcome('已解除佔用'), true, '刪線上使用佔用那條路（2026-09-11 漏過）');
   assert.equal(isHandledOutcome('無需處理'), true, '兩邊都沒事也是正常結局');
-  assert.equal(isHandledOutcome('不開放解鎖'), true, '看到鎖頭、照設定停手（v1.66.0）');
 });
 
 test('看起來失敗的狀態要留著被登入檢查攔下', () => {

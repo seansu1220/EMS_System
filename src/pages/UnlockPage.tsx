@@ -32,7 +32,6 @@ import { canManageUnlockLock, canSeeAllUnlockRequests, isAdmin } from '../lib/pe
 import { formatRocMonth } from '../lib/unlockLockLogic';
 import {
   TEMSIS_CODE_LENGTH,
-  UNLOCK_CLOSED_RECORD_ENABLED,
   UNLOCK_REQUEST_MAX_BATCH,
   UNLOCK_RESULT_SUMMARY,
   UNLOCK_REVISION_LABELS,
@@ -310,11 +309,6 @@ export function UnlockPage() {
         <p className="mt-1 text-sm text-slate-500">
           執行電腦有開啟就會自動偵測並解鎖。案件狀態若變為需人工處理，請通知救護科承辦人。
         </p>
-        {!UNLOCK_CLOSED_RECORD_ENABLED && (
-          <p className="mt-1 text-sm text-amber-700">
-            目前只受理被裝置佔用、卡住進不去的紀錄表；已結案的紀錄表無法解鎖。
-          </p>
-        )}
         {lockedThroughMonth !== null && (
           <p className="mt-1 text-sm text-amber-700">
             {formatRocMonth(lockedThroughMonth)}（含）以前的救護紀錄表已鎖定，不受理解鎖申請，有需要請洽救護科人員。
