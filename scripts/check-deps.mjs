@@ -13,7 +13,7 @@ const ACCEPTED = {
 };
 
 /** 處理 PDF、會讀「外來檔案」的套件，出新版要優先跟上。 */
-const WATCHED = ['pdfjs-dist', 'pdf-lib', 'jszip', 'jspdf', 'dompurify', 'react-router-dom', 'firebase'];
+const WATCHED = ['pdfjs-dist', 'pdf-lib', 'jszip', 'jspdf', 'dompurify', 'react-router-dom', 'firebase', 'docx-preview', 'exceljs', 'xlsx', 'heic-to', 'html2canvas-pro'];
 
 function runJson(command) {
   try {

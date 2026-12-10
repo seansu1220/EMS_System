@@ -101,7 +101,9 @@ export function PdfToolbox({ active = true }: { active?: boolean }) {
 
   async function handleAddFiles(files: File[]) {
     setStatus({ text: '讀取檔案中…', tone: 'info' });
-    const { addedFiles, addedPages, firstPageId, skipped } = await addFiles(files, imageMode);
+    const { addedFiles, addedPages, firstPageId, skipped } = await addFiles(files, imageMode, (text) =>
+      setStatus({ text, tone: 'info' }),
+    );
     if (skipped.length > 0) setStatus({ text: `⚠ 以下檔案未加入：${skipped.join('；')}`, tone: 'error' });
     else setStatus({ text: `已加入 ${addedPages} 頁`, tone: 'ok' });
     if (!firstPageId) return;

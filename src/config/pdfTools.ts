@@ -2,6 +2,7 @@
  * PDF 工具（小工具頁的 PDF 工作區）的參數設定（配置驅動）。
  * 尺寸、上限、工具列定義集中於此，調整只改這裡。
  */
+import type { PdfFileKind } from '../types/pdfTools';
 
 export const PDF_TOOLS_CONFIG = {
   /** 頁面清單縮圖寬度（px，CSS 尺寸；實際繪製會再乘上裝置像素比）。 */
@@ -81,8 +82,136 @@ export const PDF_USAGE_CONFIG = {
  */
 export const PDFJS_RESOURCE_BASE = `${import.meta.env.BASE_URL}pdfjs/`;
 
-/** 選檔視窗的檔案類型篩選（PDF 與 JPG／PNG 圖片）。 */
-export const WORKSPACE_ACCEPT = '.pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png';
+/** 副檔名 → 檔案種類（v1.47 起 Word、Excel、文字檔、其他圖片也收，加入時在瀏覽器內轉成 PDF）。 */
+export const FILE_KIND_BY_EXTENSION: Readonly<Record<string, PdfFileKind>> = {
+  pdf: 'pdf',
+  jpg: 'jpg',
+  jpeg: 'jpg',
+  png: 'png',
+  webp: 'image',
+  gif: 'image',
+  bmp: 'image',
+  avif: 'image',
+  tif: 'image',
+  tiff: 'image',
+  heic: 'heic',
+  heif: 'heic',
+  docx: 'word',
+  xlsx: 'excel',
+  xlsm: 'excel',
+  xls: 'excel',
+  ods: 'excel',
+  csv: 'excel',
+  txt: 'text',
+};
+
+/** 檔名沒有副檔名時改看 MIME 類型。 */
+export const FILE_KIND_BY_MIME: Readonly<Record<string, PdfFileKind>> = {
+  'application/pdf': 'pdf',
+  'image/jpeg': 'jpg',
+  'image/png': 'png',
+  'image/webp': 'image',
+  'image/gif': 'image',
+  'image/bmp': 'image',
+  'image/avif': 'image',
+  'image/tiff': 'image',
+  'image/heic': 'heic',
+  'image/heif': 'heic',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'word',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': 'excel',
+  'application/vnd.ms-excel': 'excel',
+  'text/csv': 'excel',
+  'text/plain': 'text',
+};
+
+/** 收不了、但知道怎麼處理的檔案：告訴使用者怎麼先轉好（副檔名 → 說明）。 */
+export const UNSUPPORTED_FILE_HINTS: Readonly<Record<string, string>> = {
+  doc: '舊版 Word 檔（.doc），請在 Word「另存新檔」存成 .docx 再加入',
+  rtf: 'RTF 檔，請在 Word 開啟後「另存新檔」存成 .docx 再加入',
+  odt: 'ODT 檔，請另存成 .docx 再加入',
+  ppt: 'PowerPoint 檔，請在 PowerPoint「另存新檔」直接選 PDF',
+  pptx: 'PowerPoint 檔，請在 PowerPoint「另存新檔」直接選 PDF',
+  pages: 'Pages 檔，請在 Pages「輸出為」PDF',
+  numbers: 'Numbers 檔，請在 Numbers「輸出為」PDF',
+  key: 'Keynote 檔，請在 Keynote「輸出為」PDF',
+};
+
+/** 選檔視窗的檔案類型篩選（`image/*` 讓手機可以直接從相簿選）。 */
+export const WORKSPACE_ACCEPT = [
+  ...Object.keys(FILE_KIND_BY_EXTENSION).map((extension) => `.${extension}`),
+  ...Object.keys(FILE_KIND_BY_MIME),
+  'image/*',
+].join(',');
+
+/**
+ * Word、Excel、文字檔、其他圖片轉 PDF 的參數（v1.47）。
+ * Word／Excel／文字檔是先在隔離的 iframe 裡排好版，再一頁一頁畫成圖片放進 PDF，所以輸出的文字不能選取。
+ */
+export const PDF_CONVERT_CONFIG = {
+  /** 轉成圖片的解析度（dpi）。 */
+  renderDpi: 180,
+  /** 一頁圖片的長邊上限（px），避免手機吃光記憶體。 */
+  maxRenderSide: 4000,
+  /** 頁面圖片的 JPEG 品質（0～1）。 */
+  jpegQuality: 0.9,
+  /** 一個檔案最多轉幾頁，超過就停下來請使用者先刪減（避免瀏覽器當掉）。 */
+  maxPagesPerFile: 300,
+  /** 斷頁點至少要用掉一頁可用高度的這個比例，不然寧可從中間切開。 */
+  minPageFillRatio: 0.5,
+  /** 隔離 iframe 的寬度（px），要比最寬的頁面寬。 */
+  sandboxWidthPx: 2400,
+  /** CSS px 換算 PDF pt（96 dpi → 72 dpi）。 */
+  pointsPerCssPx: 0.75,
+  /** 文字檔、Excel 的頁邊留白（pt，約 1.5 公分）。 */
+  pageMarginPt: 42,
+  /** 文字檔的字型與字級（pt）。 */
+  textFontFamily: '"Microsoft JhengHei", "PingFang TC", "Noto Sans TC", sans-serif',
+  textFontSizePt: 11,
+  /** 其他格式圖片轉檔：長邊上限（px）、照片類用 JPEG，這些副檔名（圖示、截圖類）改用不失真的 PNG。 */
+  imageMaxSide: 6000,
+  losslessImageExtensions: ['gif', 'bmp'],
+} as const;
+
+/** Excel 轉 PDF 的參數。 */
+export const SHEET_CONVERT_CONFIG = {
+  /** 欄寬（Excel 的「字元數」）換成 px：字元數 × 這個值 ＋ 左右留白。 */
+  charWidthPx: 7,
+  columnPaddingPx: 5,
+  /** 沒設定欄寬、列高時的預設值（字元數、pt）。 */
+  defaultColumnWidthChars: 8.43,
+  defaultRowHeightPt: 15,
+  /** 沒設定字型時的預設字型與字級（pt）。 */
+  defaultFontFamily: '"新細明體", PMingLiU, "Microsoft JhengHei", "PingFang TC", sans-serif',
+  defaultFontSizePt: 11,
+  /** 工作表一條框線都沒有時補上的淡格線。 */
+  gridlineColor: '#d4d4d8',
+  /** 縮排一級的寬度（px）。 */
+  indentPx: 9,
+  /** 讀試算表時最多看幾列、幾欄（超大的匯出檔避免卡死）。 */
+  maxRows: 20000,
+  maxColumns: 200,
+  /**
+   * Office 預設佈景主題色（Excel 用「佈景主題色＋深淺」指定顏色時換算用），
+   * 依序為 背景1、文字1、背景2、文字2、輔色1～6。
+   */
+  themeColors: ['#FFFFFF', '#000000', '#E7E6E6', '#44546A', '#4472C4', '#ED7D31', '#A5A5A5', '#FFC000', '#5B9BD5', '#70AD47'],
+  /** Excel 框線樣式 → CSS（寬度與線型）。 */
+  borderStyles: {
+    thin: '1px solid',
+    hair: '1px solid',
+    dotted: '1px dotted',
+    dashed: '1px dashed',
+    dashDot: '1px dashed',
+    dashDotDot: '1px dashed',
+    slantDashDot: '1px dashed',
+    medium: '2px solid',
+    mediumDashed: '2px dashed',
+    mediumDashDot: '2px dashed',
+    mediumDashDotDot: '2px dashed',
+    thick: '3px solid',
+    double: '3px double',
+  } as Readonly<Record<string, string>>,
+} as const;
 
 /** 標記（塗黑／馬賽克／螢光筆）的參數。 */
 export const PDF_EDIT_CONFIG = {
@@ -127,7 +256,15 @@ export const PDF_CONVERT_TIPS: readonly { title: string; steps: readonly string[
     ],
   },
   {
-    title: '電腦上的其他程式（Word、Excel、看圖軟體…）',
+    title: 'Word、Excel、圖片：直接丟進上面的 PDF 工具',
+    steps: [
+      'Word（.docx）、Excel（.xlsx、.xls、.csv）、文字檔、各種圖片（含 iPhone 的 HEIC）都可以直接加進來，會自動轉成 PDF 頁面。',
+      '轉出來的頁面是圖片，文字不能再選取、搜尋；需要可以選取文字，或排版跟原檔不完全一樣時，改用下面「其他程式」的列印方式。',
+      '舊版 Word（.doc）請先在 Word 另存成 .docx；PowerPoint 請在 PowerPoint「另存新檔」直接選 PDF。',
+    ],
+  },
+  {
+    title: '電腦上的其他程式（PowerPoint、看圖軟體…）',
     steps: [
       '一樣按列印，印表機選「Microsoft Print to PDF」。',
       '按列印後會問你要存在哪裡、檔名叫什麼，存好就是 PDF。',

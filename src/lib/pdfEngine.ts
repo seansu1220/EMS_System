@@ -6,7 +6,7 @@ import { PDFDocument } from 'pdf-lib';
 import JSZip from 'jszip';
 import { PDF_TOOLS_CONFIG } from '../config/pdfTools';
 import { baseName, safeFilename } from './pdfPageLogic';
-import type { ImagePageMode, OutputPdfFile, PdfFileKind } from '../types/pdfTools';
+import type { EmbeddableImageKind, ImagePageMode, OutputPdfFile } from '../types/pdfTools';
 
 export async function readFileBytes(file: File): Promise<Uint8Array> {
   try {
@@ -31,7 +31,7 @@ export async function loadPdfDocument(bytes: Uint8Array, fileName: string): Prom
 /** 圖片轉成一頁 PDF：A4 置中縮放（不放大、四周留白），或依圖片原尺寸。 */
 export async function imageToPdfBytes(
   bytes: Uint8Array,
-  kind: Exclude<PdfFileKind, 'pdf'>,
+  kind: EmbeddableImageKind,
   fileName: string,
   mode: ImagePageMode,
 ): Promise<Uint8Array> {

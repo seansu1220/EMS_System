@@ -4,8 +4,15 @@
  */
 import type { PDFDocumentProxy } from 'pdfjs-dist/legacy/build/pdf.mjs';
 
-/** 可加入工作區的檔案種類（圖片在加入時就轉成一頁 PDF）。 */
-export type PdfFileKind = 'pdf' | 'jpg' | 'png';
+/**
+ * 可加入工作區的檔案種類；除了 PDF，其他在加入時就在瀏覽器內轉成 PDF（v1.47 起）。
+ * jpg／png 直接嵌入；image＝其他瀏覽器讀得了的圖片（WebP、GIF、BMP…）；heic＝iPhone 照片；
+ * word＝.docx；excel＝.xlsx／.xls／.ods／.csv；text＝純文字檔。
+ */
+export type PdfFileKind = 'pdf' | 'jpg' | 'png' | 'image' | 'heic' | 'word' | 'excel' | 'text';
+
+/** pdf-lib 能直接嵌入的圖片格式。 */
+export type EmbeddableImageKind = 'jpg' | 'png';
 
 /** 圖片轉成 PDF 頁面時的尺寸：放進 A4（置中縮放）或依圖片原尺寸。 */
 export type ImagePageMode = 'a4' | 'original';

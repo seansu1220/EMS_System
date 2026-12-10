@@ -1,7 +1,7 @@
 /**
  * PDF 工具的頁碼運算與檔名處理（純函式，不碰 DOM、不依賴 PDF 函式庫，可獨立測試）。
  */
-import { PDF_TOOLS_CONFIG } from '../config/pdfTools';
+import { FILE_KIND_BY_EXTENSION, FILE_KIND_BY_MIME, PDF_TOOLS_CONFIG, UNSUPPORTED_FILE_HINTS } from '../config/pdfTools';
 import type { PageGroupsResult, PdfFileKind, SplitMode } from '../types/pdfTools';
 
 /**
@@ -96,8 +96,17 @@ export const safeFilename = (name: string) => name.replace(/[\\/:*?"<>|]+/g, '_'
 
 /** 依副檔名或 MIME 判斷檔案種類；不支援的回傳 null。 */
 export function detectFileKind(file: Pick<File, 'name' | 'type'>): PdfFileKind | null {
-  if (/\.pdf$/i.test(file.name) || file.type === 'application/pdf') return 'pdf';
-  if (/\.jpe?g$/i.test(file.name) || file.type === 'image/jpeg') return 'jpg';
-  if (/\.png$/i.test(file.name) || file.type === 'image/png') return 'png';
-  return null;
+  return FILE_KIND_BY_EXTENSION[fileExtension(file.name)] ?? FILE_KIND_BY_MIME[file.type.toLowerCase()] ?? null;
+}
+
+/** 小寫副檔名（不含點）；沒有副檔名回傳空字串。 */
+export function fileExtension(fileName: string): string {
+  const match = fileName.match(/\.([^./\\]+)$/);
+  return match ? match[1].toLowerCase() : '';
+}
+
+/** 收不了的檔案要顯示的原因（知道怎麼轉的會說怎麼轉）。 */
+export function unsupportedFileReason(fileName: string): string {
+  const hint = UNSUPPORTED_FILE_HINTS[fileExtension(fileName)];
+  return `${fileName}（${hint ?? '格式不支援，只收 PDF、圖片、Word（.docx）、Excel（.xlsx、.xls、.csv）、文字檔'}）`;
 }

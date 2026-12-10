@@ -4,6 +4,38 @@
 
 ---
 
+## 2026-12-10　網頁 v1.47.0 PDF 工作區可以直接放 Word、Excel、文字檔與各種圖片
+
+### 問題描述
+使用者希望小工具的 PDF 工具把 Word、Excel、圖片之類的檔案放進去，都可以轉成 PDF。
+
+### 根本原因
+PDF 工作區原本只收 PDF、JPG、PNG；其他檔案要先自己在 Word／Excel 列印成 PDF 才能放進來。
+檔案常含個資，不能送到外部轉檔服務，必須在瀏覽器內轉。
+
+### 修改的檔案與內容
+- 新增 `src/types/pdfConvert.ts`：轉檔用的型別（分頁規劃、排好版的區塊、Excel 工作表與儲存格）。
+- 新增 `src/lib/pdfConvert.ts`：非 PDF 轉 PDF 的總入口；其他圖片用瀏覽器解碼（HEIC 解不開時改用 `heic-to`），轉成 JPG／PNG 後走原本的圖片轉 PDF。
+- 新增 `src/lib/pdfConvertSlicing.ts`（純函式）：長區塊切成幾頁，盡量切在段落或表格列底部。
+- 新增 `src/lib/pdfConvertRaster.ts`：畫面外、不准執行腳本的 iframe 排版，用 `html2canvas-pro` 一頁一頁畫成 180dpi JPEG 放進 PDF；Word 續頁補畫頁首；超過 300 頁擋下。
+- 新增 `src/lib/pdfConvertWord.ts`：`docx-preview` 依原檔紙張、邊界、頁首頁尾與 Word 記下的換頁位置排版。
+- 新增 `src/lib/pdfConvertSheetRead.ts`、`pdfConvertSheetGrid.ts`（純函式）、`pdfConvertSheet.ts`：.xlsx 用 ExcelJS 讀框線、底色（含佈景主題色深淺）、字型、對齊、合併；.xls／.ods／.csv 用 SheetJS；數字日期依儲存格格式顯示；略過隱藏工作表、欄、列與空白工作表；有列印範圍照範圍；太寬自動橫式並縮小塞進頁寬；CSV 自動判斷 UTF-8／Big5 並保留前導零。
+- 新增 `src/lib/pdfConvertText.ts`：文字檔排在 A4，UTF-8／Big5 自動判斷。
+- `src/types/pdfTools.ts`：`PdfFileKind` 增加 image、heic、word、excel、text；新增 `EmbeddableImageKind`。
+- `src/config/pdfTools.ts`：新增 `FILE_KIND_BY_EXTENSION`、`FILE_KIND_BY_MIME`、`UNSUPPORTED_FILE_HINTS`（.doc、PowerPoint 等說明怎麼先轉）、`PDF_CONVERT_CONFIG`、`SHEET_CONVERT_CONFIG`；`WORKSPACE_ACCEPT` 改由副檔名表產生；轉 PDF 小技巧加一則「Word、Excel、圖片直接丟進 PDF 工具」。
+- `src/lib/pdfPageLogic.ts`：`detectFileKind` 改查設定表，新增 `fileExtension`、`unsupportedFileReason`。
+- `src/lib/pdfEngine.ts`：`imageToPdfBytes` 的種類參數改為 `EmbeddableImageKind`。
+- `src/hooks/usePdfWorkspace.ts`：非 PDF 檔以 `import()` 延遲載入轉檔程式；`addFiles` 多一個進度回報參數。
+- `src/components/pdf/PdfToolbox.tsx`：轉檔進度顯示在狀態列；`WorkspaceFileBar.tsx`：拖放區文字改寫支援的格式。
+- `package.json`：新增 `docx-preview`、`html2canvas-pro`、`heic-to`（都只在用到時才下載）；`scripts/check-deps.mjs` 把會讀外來檔案的這幾個套件與 exceljs、xlsx 加進優先更新清單。
+- `docs/SPEC.md` v1.47.0（2.10）。
+
+### 驗證
+- 純函式自測：分頁規劃（一頁放得下、多頁斷在段落、硬切、上限）、合併儲存格與隱藏欄列、佈景主題色深淺（與 Excel 色碼一致）、範圍解析、Big5 解碼、副檔名判斷。
+- 瀏覽器實測：多頁 Word（7 頁，斷在段落間、每頁有頁首）、Excel（合併標題、底色、隱藏欄略過、日期百分比格式、寬表自動橫式、隱藏與空白工作表略過）、.xls、Big5 CSV、文字檔、WebP、GIF 都轉成功；壞掉的 .docx、HEIC 顯示中文錯誤。真實 HEIC 照片尚未實測。
+
+---
+
 ## 2026-12-03　網頁 v1.46.1 拿掉結案期限紅字、分隊未結案提醒寫出查詢時間
 
 ### 問題描述

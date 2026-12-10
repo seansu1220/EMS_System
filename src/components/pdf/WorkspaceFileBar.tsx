@@ -1,6 +1,6 @@
 /**
  * PDF 工作區上方：已加入的檔案（色點對應頁面清單上的色點，✕ 把該檔的頁全部移出清單）、
- * 加入更多檔案、圖片加入時的頁面大小、全部清空。
+ * 加入更多檔案（Word、Excel、圖片等自動轉成 PDF）、圖片加入時的頁面大小、全部清空。
  */
 import { PDF_WORKSPACE_CONFIG, WORKSPACE_ACCEPT } from '../../config/pdfTools';
 import type { ImagePageMode, WorkSource } from '../../types/pdfTools';
@@ -34,8 +34,8 @@ export function WorkspaceFileBar({
         multiple
         compact={!empty}
         icon="📂"
-        title={empty ? '點這裡選擇 PDF 或圖片，或把檔案拖曳進來' : '＋ 加入更多 PDF 或圖片（接在最後面）'}
-        hint="可一次選多個，支援 PDF、JPG、PNG；之後還可以隨時再加"
+        title={empty ? '點這裡選擇 PDF、Word、Excel 或圖片，或把檔案拖曳進來' : '＋ 加入更多檔案（接在最後面）'}
+        hint="可一次選多個：PDF、Word（.docx）、Excel（.xlsx、.xls、.csv）、文字檔、圖片（JPG、PNG、HEIC…），非 PDF 會自動轉成 PDF 頁面；之後還可以隨時再加"
         onFiles={onAddFiles}
       />
       <div className="flex flex-wrap items-center gap-2 text-sm">
