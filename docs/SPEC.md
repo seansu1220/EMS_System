@@ -693,6 +693,12 @@ QR code 與條碼的內容都是傷票號碼本身（例 `H00T010`）。
   所以**轉出來的頁面是圖片，文字不能選取、搜尋**；要可選取的文字或排版跟原檔不一樣時，改用 Word／Excel 本身的「另存 PDF」。
 - **上限**：一個檔最多轉 300 頁（`PDF_CONVERT_CONFIG.maxPagesPerFile`），Excel 最多讀 20000 列、200 欄，超過請先刪減或設定列印範圍。
 - 參數在 `config/pdfTools.ts` 的 `FILE_KIND_BY_EXTENSION`、`FILE_KIND_BY_MIME`、`UNSUPPORTED_FILE_HINTS`、`PDF_CONVERT_CONFIG`、`SHEET_CONVERT_CONFIG`。
+- **為什麼 .doc、.rtf、.odt、PowerPoint、Pages／Numbers／Keynote 不收**：.doc、.ppt 是 Office 舊版的二進位格式，瀏覽器裡沒有能排出版面的現成程式（只能抽出純文字）；
+  .pptx 有瀏覽器套件但版面還原度不穩；.rtf 的套件已多年沒維護；.odt 沒有可用的瀏覽器排版程式；Pages／Numbers／Keynote 是蘋果未公開的格式。
+  這些檔案放進來時會說明怎麼在原程式另存成可收的格式或直接存成 PDF。
+- **SelfWeb 共用同一份轉檔程式**：`npm run build:selfweb-convert`（`scripts/build-selfweb-pdf-convert.mjs`，入口 `scripts/selfweb-pdf-convert/entry.ts`）
+  用 esbuild 把轉檔程式打包到 `../SelfWeb/free-tools/vendor/pdf-convert/`（pdf-lib、JSZip 借用 SelfWeb 頁面已載入的全域變數），並附上各套件授權。
+  改了轉檔程式要重跑這支、再到 SelfWeb commit。
 
 **轉 PDF 小技巧。** PDF 工具下方有可展開的「網頁、文件要變成 PDF？不用印出來再掃描」，
 列出電腦（另存為 PDF、Microsoft Print to PDF）、Word／Excel／圖片直接丟進 PDF 工具（v1.47）、iPhone、Android、紙本（手機掃描）的做法，

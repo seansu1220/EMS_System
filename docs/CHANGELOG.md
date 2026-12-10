@@ -28,7 +28,8 @@ PDF 工作區原本只收 PDF、JPG、PNG；其他檔案要先自己在 Word／E
 - `src/hooks/usePdfWorkspace.ts`：非 PDF 檔以 `import()` 延遲載入轉檔程式；`addFiles` 多一個進度回報參數。
 - `src/components/pdf/PdfToolbox.tsx`：轉檔進度顯示在狀態列；`WorkspaceFileBar.tsx`：拖放區文字改寫支援的格式。
 - `package.json`：新增 `docx-preview`、`html2canvas-pro`、`heic-to`（都只在用到時才下載）；`scripts/check-deps.mjs` 把會讀外來檔案的這幾個套件與 exceljs、xlsx 加進優先更新清單。
-- `docs/SPEC.md` v1.47.0（2.10）。
+- 新增 `scripts/build-selfweb-pdf-convert.mjs`、`scripts/selfweb-pdf-convert/`（入口與 pdf-lib／JSZip 借用全域變數的小檔）、`package.json` 指令 `build:selfweb-convert`：把轉檔程式打包給 SelfWeb 的 PDF 工具箱共用（使用者同日指定 SelfWeb 一併加上），轉檔邏輯只維護 EMS 這一份。
+- `docs/SPEC.md` v1.47.0（2.10，含為什麼 .doc、PowerPoint 等不收）。
 
 ### 驗證
 - 純函式自測：分頁規劃（一頁放得下、多頁斷在段落、硬切、上限）、合併儲存格與隱藏欄列、佈景主題色深淺（與 Excel 色碼一致）、範圍解析、Big5 解碼、副檔名判斷。
