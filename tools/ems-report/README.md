@@ -70,6 +70,7 @@ cp tools/ems-report/.env.example tools/ems-report/.env
 | `捷徑\確認同仁修改救護紀錄表\解鎖修改紀錄.bat` | 解鎖修改紀錄（平常由網頁按鈕觸發），產出在同一個資料夾 |
 | `捷徑\心電圖STEMI篩檢\STEMI篩檢.bat` | 心電圖 STEMI 篩檢：先輸入起訖月份，逐月統計；期間長要跑很多小時，可分次跑、會接著跑。產出在同一個資料夾 |
 | `捷徑\心電圖STEMI篩檢\STEMI篩檢-試跑5件.bat` | 只篩 5 件，看 AI 欄實際讀到什麼字（產出檔名多 `-試跑`，不是正式結果）；**第一次先跑這個** |
+| `捷徑\心電圖STEMI篩檢\STEMI篩檢-指定案件驗證.bat` | 貼上幾個 TEMSIS（例如一件已知是 STEMI 的），只看這幾件、傳輸紀錄與上傳的心電圖兩邊都看，結果印在視窗裡；不寫報表、不記進度 |
 | `捷徑\解鎖救護紀錄表.bat` | 貼上 TEMSIS，找出該解哪一張紀錄表（試跑，不會真的解鎖） |
 | `捷徑\正式解鎖救護紀錄表.bat` | 真的按下「調整為未結案」，結束時列出動過哪幾件 |
 | `捷徑\設定登入帳密.bat` | 用記事本開啟 `.env` 填帳密，省去每次輸入 |
@@ -107,6 +108,8 @@ npm run tool:ems -- unlock --temsis=T115xxxx,T115yyyy
 npm run tool:ems -- stemi
 npm run tool:ems -- stemi --from=114/11 --to=115/11
 npm run tool:ems -- stemi --limit=5   # 試跑：只篩 5 件，看 AI 欄讀到什麼字
+npm run tool:ems -- stemi --check     # 指定案件驗證：當場貼 TEMSIS，傳輸紀錄與上傳的心電圖兩邊都看
+npm run tool:ems -- stemi --temsis=A,B   # 同上，直接指定 TEMSIS（不寫 Excel、不記進度）
 ```
 
 執行後會開啟瀏覽器視窗（本機的 Chrome，沒有就用 Edge），
@@ -215,7 +218,7 @@ npm run tool:ems -- stemi --limit=5   # 試跑：只篩 5 件，看 AI 欄讀到
 - ✅ 解鎖救護紀錄表（2026-08-02 實跑驗證後開放正式解鎖）
 - ⚠ 12 導程心電圖傳輸率：**程式完成、單元與 DOM 測試通過，但還沒對實際系統跑過**，
   第一次請先用「試跑 5 件」確認欄位抓對了
-- ⚠ 心電圖 STEMI 篩檢（2026-12-17）：**程式完成、單元與 DOM 測試通過，但還沒對實際系統跑過**，
-  第一次請先用 `捷徑\心電圖STEMI篩檢\STEMI篩檢-試跑5件.bat`，看「AI判讀字樣統計」分頁確認 AI 欄讀到的字
+- 心電圖 STEMI 篩檢：**2026-12-17 已用一件已知 STEMI 的案件實跑驗證，傳輸紀錄與上傳的心電圖兩條路都認得出**。
+  ⚠ 114 年 11 月的傳輸紀錄 AI 兩欄是空白的，只能靠辨識上傳的 png 判，每件約 30 秒，而且 OCR 可能漏讀（件數可能偏低）
 
 詳細規格見 [docs/TOOLS_SPEC.md](../../docs/TOOLS_SPEC.md)。

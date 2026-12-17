@@ -836,10 +836,11 @@ async function processTemsis(context, page, temsis, range, options) {
  * 在終端機請使用者貼上 TEMSIS。
  *
  * 一行一個，也接受一行貼多個（以空白或逗號分隔）；空白行代表輸入結束。
+ * @param {string} [heading] 第一行的標題（STEMI 指定案件驗證也借用這支輸入流程；不給就是解鎖的寫法）
  * @returns {Promise<string[]>} 去除重複後的清單
  */
-export async function promptTemsisList() {
-  log.step('請貼上要解鎖的 TEMSIS 編號');
+export async function promptTemsisList(heading = '請貼上要解鎖的 TEMSIS 編號') {
+  log.step(heading);
   log.info('可以一次貼上整欄（多行一起貼沒問題），也可以一行貼一個再按 Enter。');
   log.info('全部貼完後，在「空白的那一行」再按一次 Enter，才會開始執行。');
   log.info('（只有一筆的話就是：貼上 → Enter → 再按一次 Enter）');

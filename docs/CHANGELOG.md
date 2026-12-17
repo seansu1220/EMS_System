@@ -4,6 +4,42 @@
 
 ---
 
+## 2026-12-17　小工具 v1.68.1 STEMI 篩檢補診斷訊息、新增指定案件驗證
+
+### 問題描述
+使用者第一次跑 `STEMI篩檢-試跑5件.bat`（期間 114/11～115/11）：114 年 11 月母體 150 件（已排除 OHCA 4 件），篩了 5 件。
+5 件的傳輸紀錄都找得到有 AI 欄的表，但「AI 判讀狀態」「AI 輔助判讀」兩欄都沒有值，全部改走上傳；
+上傳清單各有 1～2 張設備連動上傳的 12 導程 png，OCR 都判成「看得出是心電圖，沒有 STEMI 標示」→ 5 件都是非 STEMI，走上傳每件約 30 秒。
+終端機只印「傳輸紀錄沒有 AI 判讀的資料」，分不出是真的空白還是沒讀到；使用者說 114 年 11 月當時已經有 AI 判讀了。
+使用者同日提供一件確定是 STEMI 的傳輸紀錄畫面：AI 判讀狀態是純文字「成功」、AI 輔助判讀是紅色純文字「STEMI」、EKG 欄是 jpg 檔名的超連結。
+
+### 根本原因
+- `readAiRows` 有寫註記（`ai.note`），但 `screenOneCase` 的依據與終端機用的是 `assessAiRows` 的泛用句，註記沒有被印出來；
+  而且 AI 兩欄空白時，註記也沒有交代那張表裡到底有沒有傳心電圖（EKG 欄有沒有值）。
+- 一般篩檢只要 AI 有結論就不看上傳，AI 寫著 STEMI 的案件永遠不會走到上傳那條路；試跑的 5 件又都不是 STEMI，
+  所以「AI 欄讀不讀得到 STEMI」「上傳的心電圖認不認得出 STEMI」兩件事都還沒驗證過，需要能拿指定的案件強制兩條路都走一次。
+
+### 修改的檔案與內容
+- `tools/ems-report/ekgStemiFlow.mjs`：
+  - `readAiRows`：AI 兩欄都沒有值時再數一次 EKG 欄有值的列數（新增 `countEkgRows`，只取列數），註記改寫成「傳輸紀錄有 N 列傳了心電圖（EKG 欄有值），但 AI 兩欄都是空白」或「傳輸紀錄裡沒有心電圖的列（EKG 欄與 AI 兩欄都是空白）」；回傳多 `ekgRows`（其他提早結束的情形為 0）。
+  - `screenOneCase`：沒有 AI 結論時依據與終端機優先用 `ai.note`；讀到 AI 資料時多印「傳輸紀錄：N 列有 AI 資料」；新增選項 `{alwaysInspectUploads}`（預設 false＝行為不變），為 true 時 AI 有結論也照樣看上傳、回傳多帶 `aiVerdict`／`fileVerdict`；組上傳結果的部分拆成 `uploadOutcome`。`screenWithRetry` 把選項往下傳。
+  - 新增匯出 `runStemiCheck`（指定案件驗證）：逐件由 TEMSIS 推查詢月份、分隊寫「指定案件」，兩條路都看並印出傳輸紀錄每一列（量測時間｜AI 判讀狀態｜AI 輔助判讀）、兩條路各自的結論、看了哪些檔；不查母體、不寫 Excel、不記進度；`finally` 收掉 OCR。
+- `tools/ems-report/ekgStemi.mjs`：新增純函式 `monthRangeOfTemsis`（22 碼數字、前 8 碼 `YYYYMMDD` → 那個月的 `MonthRange`，格式不對回 null）；`StemiOutcome.ai` 型別補 `ekgRows?`。判讀規則沒變，`STEMI.logicVersion` 不動。
+- `tools/ems-report/unlock.mjs`：`promptTemsisList` 多一個可選的標題參數（預設仍是解鎖那句，解鎖不受影響）。
+- `tools/ems-report/index.mjs`：新增 `--check`（`CliOptions.check`）；`stemi --check` 或 `stemi --temsis=A,B` 走驗證模式（`runStemiCheckCommand`：沒給 TEMSIS 就當場貼，不問期間、不讀判定、不寫 Excel），跑完印每件一行的彙總（`printStemiCheckSummary`）；檔頭用法補兩行。
+- `tools/ems-report/ekgStemi.test.mjs`：新增 `monthRangeOfTemsis` 測試（正常、前後空白、長度不對、非數字、月份 0／13、年份超出範圍，號碼都是虛構流水號）。
+- 新增 `捷徑/心電圖STEMI篩檢/STEMI篩檢-指定案件驗證.bat`（純 ASCII＋CRLF，執行 `stemi --check`）；`說明.txt` 改成「三支捷徑」並補第三支的白話說明。
+- `tools/ems-report/README.md`：捷徑表加第三支、指令列寫法加兩行、目前進度改成「試跑流程通了，但還沒用已知 STEMI 的案件驗證過，請先跑指定案件驗證」。
+- `docs/TOOLS_SPEC.md` v1.68.1：10.2 捷徑表與指令列、10.3 補 EKG 欄列數的診斷註記、10.8 模組職責、10.9 測試、10.10 依試跑結果把已確認的移出；新增 10.11「第一次試跑與指定案件驗證」。
+
+### 驗證
+- `npm run tool:ems:test`（含 lint 與真瀏覽器 DOM 測試）685 項全過（第一次跑遇到 Node 測試執行器偶發的 `Unable to deserialize cloned data`，與這次改動無關，重跑全過）。
+- **對實際系統跑過指定案件驗證**（2026-12-17）：使用者提供的一件已知 STEMI 案件，傳輸紀錄讀到「成功｜STEMI」→ STEMI；上傳清單的 12 導程心電圖 json 檔讀到 `*** STEMI ***` → STEMI，兩條路都認得出。
+- **第二次試跑 5 件**（114 年 11 月）：新的註記顯示 5 件都是「傳輸紀錄有心電圖（EKG 欄有值），但 AI 兩欄都是空白」，確認是系統當時沒寫 AI 判讀、不是程式讀不到；5 件都走上傳的 png，其中 1 件 OCR 讀到 STEMI 標示。
+- 還沒確認的：png 上的 STEMI 標示 OCR 會不會漏讀（漏讀會落到「非 STEMI」），AI 兩欄空白的月份 STEMI 件數可能偏低（TOOLS_SPEC 10.10）。
+
+---
+
 ## 2026-12-17　小工具 v1.68.0 新增心電圖 STEMI 篩檢（可選期間、逐月統計）
 
 ### 問題描述

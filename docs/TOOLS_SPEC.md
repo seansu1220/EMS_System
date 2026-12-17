@@ -1,6 +1,7 @@
 # 小工具規格書（TOOLS SPEC）
 
-> 版本：v1.68.0　建立日期：2026-07-26　最後更新：2026-12-17
+> 版本：v1.68.1　建立日期：2026-07-26　最後更新：2026-12-17
+> v1.68.1：**STEMI 篩檢第一次試跑後補診斷訊息、新增指定案件驗證**（使用者 2026-12-17）——① 試跑 5 件（114 年 11 月，母體 150 件、已排除 OHCA 4 件）流程整條通了：5 件都讀得到有 AI 欄的傳輸紀錄表，但 AI 兩欄都沒有值，全部改走上傳、OCR 判成「看得出是心電圖、沒有 STEMI 標示」→ 5 件非 STEMI，走上傳每件約 30 秒；② 終端機只印泛用句「傳輸紀錄沒有 AI 判讀的資料」，分不出真的空白還是沒讀到 → `readAiRows` 在 AI 兩欄都沒有值時**再數一次 EKG 欄有值的列數**（`ekgRows`）寫進註記，`screenOneCase` 的依據與終端機優先印這段註記，讀到 AI 資料時多印「傳輸紀錄：N 列有 AI 資料」（規則沒變，`logicVersion` 不動）；③ **新增指定案件驗證**（`stemi --check`／`stemi --temsis=A,B`、捷徑 `STEMI篩檢-指定案件驗證.bat`）：只跑貼上的幾件，**傳輸紀錄與上傳的心電圖兩條路都看**、各自讀到什麼都印出來，不查母體、不寫 Excel、不記進度——上傳那條路的 STEMI 辨識是最大的未驗證風險，只有拿一件已知 STEMI 的案件強制走一次才驗得到。新純函式 `monthRangeOfTemsis`（TEMSIS 前 8 碼推查詢月份）、`runStemiCheck`，`promptTemsisList` 多一個可選標題參數（見 10.11）　**同日實跑驗證**：一件已知 STEMI 的案件傳輸紀錄（成功｜STEMI）與上傳的 json 檔兩條路都認得出；114 年 11 月的 AI 兩欄確認是真的空白（EKG 欄有值），只能靠 OCR 辨識上傳的 png（已認出 1 件，漏讀率未知）。
 > v1.68.0：**新增心電圖 STEMI 篩檢**（`stemi` 指令，使用者 2026-12-17 指定）——一段期間裡有做心電圖的案件，每月與合計各有幾件、其中幾件判讀為 STEMI。① **母體與月報 12 導程心電圖傳輸率完全一樣**（已結案＋送醫、EKG檢查 ∪ 12導程、排除處置勾 CPR 的 OHCA），直接沿用 `exportEkgDatasets`／`excludeOhcaCases`／`buildDenominatorCases`；② **期間可自選、寫月份即可**（`114/11`、`114年11月`、`2025-11`，也可寫到日），系統一次最多查 3 個月，所以**逐月查詢**；③ 每件依序看：傳輸紀錄的「AI 判讀狀態」「AI 輔助判讀」寫著 STEMI 就算 → **AI 有結果但不是 STEMI 就採用 AI、不再看上傳**（使用者選的，省一半以上時間）→ 完全沒有 AI 結果才進案件內部「上傳」抓心電圖檔（PDF／JSON 抽文字、照片 OCR）找 STEMI 標示；④ NSTEMI／Non-STEMI／STEMI: No 等否定寫法不算，ACUTE MI／急性心肌梗塞／單獨的 ST 段上升只列「疑似」；⑤ AI 欄實際字樣還不確定，**每件存下讀到的字樣**、Excel 有「AI判讀字樣統計」分頁，改規則後用存下的字樣直接重算（`reassessFromStoredAi`）；⑥ 進度檔一個月一份、每件存、可分次續跑；「要你看的」分頁填判定後重跑照判定算。新模組 `ekgStemi.mjs`／`ekgStemiFlow.mjs`／`ekgStemiReport.mjs`，捷徑在 `捷徑/心電圖STEMI篩檢/`；**尚未對實際系統跑過**，第一次先試跑 5 件（見第 10 章）
 > v1.67.0：**配合網頁 v1.46 的解鎖工單調整**（使用者 2026-12-03 指定）——① 拿單時的鎖定範圍改成**手動設定與每月自動鎖定取較晚者**（每月 1 日台灣時間 9 點起鎖上個月（含）以前，`UNLOCK.lock.autoLock`；讀不到雲端設定時自動鎖定照樣生效）；② 回寫結果時，讀得到派遣分隊就查同分隊解鎖後還沒結案（`waiting`／`expired`）的其他工單，把 TEMSIS 寫進 `result.squadOpenCases`，網頁拿去跳出提醒；③ 網頁拿掉第二階段面板，本機的解鎖修改紀錄與捷徑照舊可用（見 5.2、5.5）
 > v1.65.0：**結案後比對兩個「一直比不成」的修正**（使用者 2026-12-03）——① **查詢期間收在系統「限制 3 個月」以內**：9/21 的案件到 12/3 查 9/20～12/3（只有 75 天，但跨了 4 個月份）會被系統擋下、不執行查詢，畫面留著別件，每天開到的紀錄表 TEMSIS 都不一樣（使用者實際到網頁上查才發現頁面左上角寫「本報表限制3個月的查詢區間」）；改成起日不動、迄日往前收（`SITE.queryLimit`：月份差 ≤ 2、天數 ≤ 89 兩種算法都守），`applyDateRange` 遇到超過上限的期間一律先警告。② **一直查不到的標成 `missing`**（重複登打的那張解鎖後多半被刪掉，永遠查不到）：連續 5 次、跨 2 天以上、而且同一輪有別件查得到，才認定「系統查不到這張紀錄表（可能已刪除）」並停止追蹤；網頁與未結案清單照樣列出、備註寫清楚，讓人到系統確認（見 2.13）
@@ -4982,8 +4983,9 @@ TEMSIS 裡的時分秒（`…105305` `01`）完全一致。另外逐件核對全
 | --- | --- |
 | `捷徑\心電圖STEMI篩檢\STEMI篩檢-試跑5件.bat` | 只篩 5 件（`--limit=5`），用來看 AI 兩欄實際讀到什麼字；產出檔名多 `-試跑`，不是正式結果。**第一次一定先跑這個** |
 | `捷徑\心電圖STEMI篩檢\STEMI篩檢.bat` | 正式篩檢：先輸入起訖（寫月份即可），再登入，其餘全自動；跑完自動開啟這個資料夾 |
+| `捷徑\心電圖STEMI篩檢\STEMI篩檢-指定案件驗證.bat` | 指定案件驗證（`--check`，v1.68.1）：貼上幾個 TEMSIS（一行一個，貼完在空白行再按一次 Enter），只跑這幾件、傳輸紀錄與上傳的心電圖兩邊都看，結果印在視窗裡；不寫 Excel、不記進度、不開資料夾（見 10.11） |
 
-兩支都是純 ASCII＋CRLF（見 0.6），使用說明另寫在同資料夾的 `說明.txt`（UTF-8 BOM）。
+三支都是純 ASCII＋CRLF（見 0.6），使用說明另寫在同資料夾的 `說明.txt`（UTF-8 BOM）。
 **可攜版（`scripts/make-portable.ps1`）沒有加這個功能的啟動捷徑**，要在可攜版上跑請直接打指令。
 
 指令列等價寫法：
@@ -4993,6 +4995,8 @@ npm run tool:ems -- stemi                                 當場問期間（寫�
 npm run tool:ems -- stemi --from=114/11 --to=115/11       直接指定（逐月查詢）
 npm run tool:ems -- stemi --month=2025-11                 只篩一個月（--month 只認 YYYY-MM）
 npm run tool:ems -- stemi --limit=5                       試跑：只篩 5 件
+npm run tool:ems -- stemi --check                         指定案件驗證：當場貼 TEMSIS，兩條路都看（見 10.11）
+npm run tool:ems -- stemi --temsis=A,B                    同上，直接指定 TEMSIS（給了 --temsis= 就是驗證模式）
 npm run tool:ems -- stemi ... --keep-raw                  保留系統匯出的原始檔（含個資）
 npm run tool:ems -- stemi ... --fresh-login               捨棄保存的登入狀態
 ```
@@ -5041,11 +5045,15 @@ npm run tool:ems -- stemi ... --fresh-login               捨棄保存的登入�
          （`STEMI.aiMaxRows`／`aiMaxValueLength`；AI 判讀文字可能是一長句，STEMI 不一定在前 40 字）。
          表格最多等 8 秒（`aiTableWaitMs`；沒有傳輸資料的案件根本不會出現這張表，等太久每件都白等）。
          「AI 輔助判讀」整欄空白時，改讀「AI 判讀狀態」有值的列（狀態寫「判讀中」「失敗」也是線索，統計用）。
-         找不到傳輸紀錄按鈕、表格沒出現都**不算錯**，當成沒有 AI 資料。
+         **AI 兩欄都沒有值時再數一次 EKG 欄有值的列數**（`findRowsWithColumnValue` 找 `EKG.verify.transmissionEkgColumns`，
+         只取列數，存成 `ai.ekgRows`），寫進註記（`ai.note`）：有 N 列 →「傳輸紀錄有 N 列傳了心電圖（EKG 欄有值），但 AI 兩欄都是空白」；
+         0 列 →「傳輸紀錄裡沒有心電圖的列（EKG 欄與 AI 兩欄都是空白）」（v1.68.1，分得出「有傳心電圖但 AI 空白」與「根本沒傳」）。
+         找不到傳輸紀錄按鈕、表格沒出現都**不算錯**，當成沒有 AI 資料（註記寫出是哪一種）。
+         讀到 AI 資料時終端機印「傳輸紀錄：N 列有 AI 資料」。
       3. `assessAiRows` 下結論（見 10.4）：寫著 STEMI → **STEMI**；有疑似字樣 → **疑似**；
          有 AI 判讀結果但不是 STEMI → **非 STEMI，採用 AI 的結果、不再看上傳**（使用者 2026-12-17 選的：
          13 個月約 3,500 件，全部都看上傳要約 50 小時，這樣省一半以上）。
-      4. **完全沒有 AI 判讀結果**才看上傳：再以 TEMSIS 查回 → 開紀錄表讀指派案號（`readSheetInfo`）
+      4. **完全沒有 AI 判讀結果**才看上傳（依據與終端機的前半句**優先用 `ai.note`**，沒有才用 `assessAiRows` 的說明）：再以 TEMSIS 查回 → 開紀錄表讀指派案號（`readSheetInfo`）
          → 案件列表以案號進入案件（`openCaseByDispatchNo`）→ 按「上傳」讀清單（`readUploadPanel`，
          一件多台車時逐台比對 TEMSIS，與 3.16 同一套）。讀不到指派案號、上傳清單讀不到 → **無法判定**。
       5. 從清單挑檔案類型是「12導程心電圖」或「案件影音」的（`classifyFileRows`），排順序
@@ -5204,11 +5212,12 @@ npm run tool:ems -- stemi ... --fresh-login               捨棄保存的登入�
 
 | 檔案 | 職責 |
 | --- | --- |
-| `ekgStemi.mjs` | **判讀規則（全部純函式）**：字樣判斷 `detectStemi`、AI 欄結論 `assessAiRows`／`isPendingAiValue`、上傳檔分類 `classifyFileText`／`concludeFromFiles`、人工判定 `parseStemiDecision`／`finalConclusion`／`needsReview`、每月統計 `summarizeByMonth`、AI 字樣統計 `tallyAiValues`、規則改版重算 `reassessFromStoredAi`；型別 `StemiCase`／`StemiOutcome`／`MonthSummary` |
-| `ekgStemiFlow.mjs` | **瀏覽器流程**：逐月查母體（三次匯出 → 排除 OHCA → 聯集）、逐件篩（傳輸紀錄 AI 兩欄 → 上傳檔下載與判讀）、重試與連續出錯中止、進度檔存讀（`stemiProgressPath`／`loadMonthProgress`／`saveMonthProgress`）、套用人工判定、規則改版處理、要人看的檔案存檔 |
+| `ekgStemi.mjs` | **判讀規則（全部純函式）**：字樣判斷 `detectStemi`、AI 欄結論 `assessAiRows`／`isPendingAiValue`、上傳檔分類 `classifyFileText`／`concludeFromFiles`、人工判定 `parseStemiDecision`／`finalConclusion`／`needsReview`、每月統計 `summarizeByMonth`、AI 字樣統計 `tallyAiValues`、規則改版重算 `reassessFromStoredAi`、TEMSIS 推查詢月份 `monthRangeOfTemsis`（v1.68.1，22 碼數字、前 8 碼 `YYYYMMDD`，格式不對回 null）；型別 `StemiCase`／`StemiOutcome`（`ai.ekgRows?` v1.68.1 起）／`MonthSummary` |
+| `ekgStemiFlow.mjs` | **瀏覽器流程**：逐月查母體（三次匯出 → 排除 OHCA → 聯集）、逐件篩（傳輸紀錄 AI 兩欄 → 上傳檔下載與判讀；`screenOneCase`／`screenWithRetry` 接受選項 `{alwaysInspectUploads}`，預設 false＝一般模式）、重試與連續出錯中止、進度檔存讀（`stemiProgressPath`／`loadMonthProgress`／`saveMonthProgress`）、套用人工判定、規則改版處理、要人看的檔案存檔；**指定案件驗證 `runStemiCheck`**（v1.68.1，見 10.11） |
+| `unlock.mjs` | `promptTemsisList(heading?)` 多一個可選的標題參數（v1.68.1，預設仍是「請貼上要解鎖的 TEMSIS 編號」，解鎖不受影響），STEMI 指定案件驗證借用這支輸入流程 |
 | `ekgStemiReport.mjs` | **產出**：組活頁簿 `buildStemiWorkbook`（不寫檔，測試可直接檢查）、寫檔 `writeStemiReport`、讀回判定 `readStemiDecisions`／`readDecisionSheet`、終端機摘要 `printStemiSummary`、檔名 `stemiReportPath` |
 | `dateRange.mjs` | 新增 `parseUserMonthOrDate`、`buildMonthOrDateRange`、`splitRangeByMonth`、`rocMonthText`（全部純函式） |
-| `index.mjs` | 新增 `stemi` 指令：`promptStemiRange`、`resolveStemiRange`、`runStemiCommand`、`writeStemiOutputs` |
+| `index.mjs` | 新增 `stemi` 指令：`promptStemiRange`、`resolveStemiRange`、`runStemiCommand`、`writeStemiOutputs`；v1.68.1 加 `--check`（`CliOptions.check`）、`runStemiCheckCommand`、`printStemiCheckSummary` |
 | `config.mjs` | 新增 `STEMI`（欄名、字樣規則、還沒判讀的字樣、上限、重試、產出名稱、`logicVersion`）、`FEATURE_FOLDER_NAMES.stemi`、`PATHS.stemiDir`、`PATHS.stemiProgressDir` |
 | `pageFinder.mjs` | `findRowsWithColumnValue` 多一個 `maxValueLength` 選項（每格最多取幾個字，**預設仍 40**，既有呼叫端不受影響） |
 | `ekgMedia.mjs` | `fetchMediaBytes` 改為 export 供共用（行為不變） |
@@ -5220,9 +5229,9 @@ npm run tool:ems -- stemi ... --fresh-login               捨棄保存的登入�
 
 ### 10.9 測試
 
-`npm run tool:ems:test` 一併執行。測試資料全部虛構（TEMSIS 用 `T` 開頭加流水號）。
+`npm run tool:ems:test` 一併執行。測試資料全部虛構（TEMSIS 用 `T` 開頭加流水號；`monthRangeOfTemsis` 要 22 碼數字，用 `2026100510100300000001` 這類明顯的流水號）。
 
-`ekgStemi.test.mjs`（14 項，不需網路與瀏覽器）：
+`ekgStemi.test.mjs`（15 項，不需網路與瀏覽器）：
 
 | 測試 | 釘住什麼 |
 | --- | --- |
@@ -5233,6 +5242,7 @@ npm run tool:ems -- stemi ... --fresh-login               捨棄保存的登入�
 | parseStemiDecision／finalConclusion／needsReview | 人工判定蓋掉程式結論；執行出錯要列給人看 |
 | summarizeByMonth、tallyAiValues | 每月與合計、來源拆開、還沒篩的另算；同一件同一字樣只算一件 |
 | reassessFromStoredAi | 規則改版時有 AI 結果的直接重算、沒有的回 null 要重查、執行出錯的不重算 |
+| monthRangeOfTemsis（v1.68.1） | 22 碼數字回前 8 碼那個月（含閏年 2 月）、前後空白去掉；21／23 碼、含英文字母、月份 0／13、年份不在 2000～2100、空值都回 null |
 | 期間 | 月份與日期寫法、114/11～115/11 切成 13 段且每段都在 `SITE.queryLimit` 內、頭尾不滿一個月照實際起訖 |
 | Excel | 六個分頁齊全、合計在最後一列、「你的判定」寫出去再讀得回來 |
 
@@ -5241,16 +5251,91 @@ npm run tool:ems -- stemi ... --fresh-login               捨棄保存的登入�
 
 ### 10.10 尚未實跑確認的項目
 
-**這個功能還沒對實際系統跑過**（2026-12-17 完成時只有單元與 DOM 測試）。第一次請先用 `STEMI篩檢-試跑5件.bat`，
-看終端機與 Excel「AI判讀字樣統計」分頁，再跑長期間。
+2026-12-17 第一次試跑 5 件（`STEMI篩檢-試跑5件.bat`）後的狀態（試跑經過見 10.11）。
 
-- **傳輸紀錄 AI 兩欄實際會寫什麼字**（使用者 2026-12-17：不確定）：目前先寬鬆判、每件存下字樣；
+**已確認**（從下面的清單移出）：
+
+- 查詢結果那一列**有**「傳輸紀錄」按鈕，按下去**就地換頁**（5 件都進得去）。
+- 有 AI 欄的那張表讀得到（5 件都找到）；欄名「量測時間」「AI 判讀狀態」「AI 輔助判讀」與 2026-08 探測的標題相同。
+- AI 兩欄是**純文字**：使用者提供的一件 STEMI 案件畫面上，AI 判讀狀態寫「成功」、AI 輔助判讀是紅字「STEMI」
+  （現有規則會把「STEMI」判成 STEMI、「成功」只當參考）；EKG 欄是一個 jpg 檔名的超連結。
+- 走上傳那條路**每件約 30 秒**（第一件含 OCR 初始化約 30 秒，其餘 27～36 秒）。
+
+**2026-12-17 實跑指定案件驗證與第二次試跑後確認**（經過見 10.11）：
+
+- **真的 STEMI 案件，傳輸紀錄讀得到**：一件已知 STEMI 的案件（115 年 10 月）印出「量測時間｜成功｜STEMI」，傳輸紀錄的結論是 STEMI。
+- **上傳的心電圖也認得出 STEMI**，而且有兩種樣子：
+  - 115 年 10 月那件的上傳清單有一個「12導程心電圖」的 **json 檔**，內容有機器判讀字串 `*** STEMI ***`，直接抽文字就讀到（不必 OCR）。
+  - 114 年 11 月的案件只有 **png**，圖上印著同一行 `*** STEMI ***`，OCR 讀成「SEE STEMI ** PA」這類夾雜雜訊的字，但「STEMI」本身認得出，
+    第二次試跑的 5 件裡因此判出 1 件 STEMI。
+- **114 年 11 月的 AI 兩欄是真的空白，不是讀不到**：第二次試跑 5 件的註記都是「傳輸紀錄有 N 列傳了心電圖（EKG 欄有值），但 AI 兩欄都是空白」
+  （N＝1～2）。也就是那時候傳輸紀錄有心電圖、但系統沒有把 AI 判讀寫進這兩欄；這段期間只能靠上傳的心電圖判。
+  AI 兩欄從哪個月開始有值還不知道，完整跑完後看「逐案結果」各月的來源欄就知道。
+
+**仍未確認**：
+
+- **AI 有值時每件耗時**：指定案件驗證是兩條路都看，沒有單獨量到「AI 有結論、不看上傳」時一件要幾秒（預期只有幾秒）。
+- **png 上的 STEMI 標示，OCR 會不會漏讀**：目前只有「認得出」的一個實例，漏讀率不知道。漏讀時整件會落到「非 STEMI」而不是「無法判定」，
+  所以 AI 兩欄空白的月份（至少 114 年 11 月）STEMI 件數**可能偏低**；要估漏讀率得拿幾件已知 STEMI、只有 png 的案件用指定案件驗證實測。
+- **傳輸紀錄 AI 兩欄除了「成功」「STEMI」之外還會寫什麼字**：先寬鬆判、每件存下字樣；
   看過實際字樣後調 `STEMI.strongPatterns`／`weakPatterns`／`aiPendingMarkers`，記得把 `logicVersion` 加 1。
-  欄名「AI 判讀狀態」「AI 輔助判讀」「量測時間」照 2026-08 探測的標題，實際欄名不同時要改 `STEMI.ai*Columns`。
-- **上傳的心電圖上 STEMI 標示實際長什麼樣**（機器印 `***STEMI***`、`ACUTE MI`，還是別的寫法；在 PDF、JSON 還是只在照片上）。
-- **照片 OCR 認不認得出 STEMI 字樣**：OCR 原本是調來認導程名稱的（見 3.4.2），小字或反白的 STEMI 標示可能讀不到；
-  讀不到時整件會落到「非 STEMI」（看得出是心電圖但沒標示）而不是「無法判定」，這是最需要實測確認的風險。
-- **每件實際耗時**：目前估 20 秒到 1 分鐘（看上傳的那條路比較久），13 個月約 3,500 件。
 - **傳輸紀錄沒有資料時畫面長怎樣**：按鈕不存在、表格不出現、還是出現空表；目前三種都當成「沒有 AI 資料」，
   但表格等不到時每件要白等 8 秒（`aiTableWaitMs`），件數多時值得依實況調短。
-- 查詢結果那一列有沒有「傳輸紀錄」按鈕、按下去是不是就地換頁（沿用 3.4 的經驗，STEMI 篩檢本身沒實測）。
+
+### 10.11 第一次試跑（2026-12-17）與指定案件驗證（v1.68.1）
+
+**試跑結果**：使用者跑 `STEMI篩檢-試跑5件.bat`，期間 114/11～115/11。
+
+- 114 年 11 月母體 150 件（已排除處置勾 CPR 的 OHCA 4 件）；依 `--limit=5` 篩了 5 件。
+- 5 件的傳輸紀錄都找得到那張有 AI 欄的表，但「AI 判讀狀態」「AI 輔助判讀」**兩欄都沒有值**
+  （進度檔註記「傳輸紀錄的 AI 欄都是空白」），全部改走上傳。
+- 5 件的上傳清單各有 1～2 個「檔案類型＝12導程心電圖」的 **png，都是設備連動上傳（沒有刪除鍵）**；
+  OCR 都判成「看得出是心電圖，沒有 STEMI 標示」→ 5 件都是**非 STEMI**。
+- 走上傳那條路每件實測約 30 秒（第一件含 OCR 初始化約 30 秒，其餘 27～36 秒）。
+
+**使用者提供的傳輸紀錄畫面**（同日，一件確定是 STEMI 的案件）：
+
+- 頁面上方有「回查詢頁面」按鈕，左上角紅字「查詢完成。」。
+- 表格標題依序：`量測時間｜儀器｜呼吸｜脈搏｜血壓｜SpO2｜血糖值｜體溫｜EKG｜AI 判讀狀態｜AI 輔助判讀`。
+- 那一列：儀器 `ZOLL`；**EKG 欄是一個 jpg 檔名的超連結**（檔名樣式 `CHFD_年月日時分秒.jpg`）；
+  **AI 判讀狀態是純文字「成功」**；**AI 輔助判讀是紅色的純文字「STEMI」**；其他生命徵象欄空白。
+- 使用者並說明 114 年 11 月當時已經有 AI 判讀了。
+
+結論：AI 兩欄是純文字，現有讀法（`textContent`）理論上讀得到；但**還沒有用一件真的 STEMI 案件驗證過**。
+
+**診斷缺口與修正**：試跑時終端機只印 `assessAiRows` 的泛用句「傳輸紀錄沒有 AI 判讀的資料」，`readAiRows` 寫的註記
+（`ai.note`）沒有印出來，分不出是真的空白、沒有表、還是沒讀到。v1.68.1：
+
+- `readAiRows` 在 AI 兩欄都沒有值時再數一次 EKG 欄有值的列數（`ekgRows`），註記寫成
+  「傳輸紀錄有 N 列傳了心電圖（EKG 欄有值），但 AI 兩欄都是空白」或「傳輸紀錄裡沒有心電圖的列（EKG 欄與 AI 兩欄都是空白）」；
+  其他提早結束的情形（沒有按鈕、按鈕消失、沒有那張表）`ekgRows` 為 0、註記照舊。
+- `screenOneCase` 沒有 AI 結論時，依據（`reason`）與終端機的前半句**優先用 `ai.note`**；讀到 AI 資料時多印「傳輸紀錄：N 列有 AI 資料」。
+- 判讀規則沒變，`STEMI.logicVersion` 不動；進度檔的 `ai` 多帶 `ekgRows` 欄位（舊進度沒有這個欄位，不影響續跑）。
+
+**指定案件驗證**（`stemi --check`、`stemi --temsis=A,B`、捷徑 `STEMI篩檢-指定案件驗證.bat`）：
+
+- 用途：想確認程式認不認得出某一件（例如一件已知是 STEMI 的），或懷疑某件判錯時。
+- TEMSIS 來自 `--temsis=`，沒給就當場貼（借用解鎖的 `promptTemsisList`，標題改成「請貼上要驗證的 TEMSIS 編號（例如一件已知是 STEMI 的案件）」；
+  一行一個，貼完在空白行再按一次 Enter）；沒輸入就結束。**不問期間、不讀「你的判定」、不查整月母體、不寫 Excel、不記進度**。
+- 每一件（`runStemiCheck`）：`monthRangeOfTemsis` 由 TEMSIS 前 8 碼推出查詢月份（格式不對只印末 4 碼警告、不開系統）；
+  組成 target（分隊寫「指定案件」、案件日期取前 8 碼、`hasProcedure`／`hasTwelveLead` 都 false），沿用 `screenWithRetry` 的重試，
+  以 `{alwaysInspectUploads: true}` 呼叫 `screenOneCase`：**AI 那一步有結論也照樣看上傳**，回傳多帶
+  `aiVerdict`（`assessAiRows`）與 `fileVerdict`（`concludeFromFiles`；上傳讀不到時是「無法判定」＋問題說明）。
+  整件的結論仍是「AI 有結論用 AI 的，否則用上傳的」，與一般模式一致。
+- 終端機每件印（TEMSIS 只印末 4 碼，**不印檔案網址**）：傳輸紀錄每一列「量測時間｜AI 判讀狀態｜AI 輔助判讀」（沒有列就印註記）、
+  傳輸紀錄的結論與依據、上傳清單看了哪些檔（每個檔「檔案類型（副檔名，同仁新增／設備連動）：分類——依據」）、上傳心電圖的結論。
+  全部跑完印彙總（每件一行：末 4 碼、傳輸紀錄結論、上傳心電圖結論）。
+- 要人看的檔案照樣存進 `心電圖照片/{YYYY-MM}/`（檔名 `指定案件-{月日}-{末4碼}-{序號}`），方便對照；`finally` 一定 `closeOcr()`。
+
+**為什麼兩邊都看**：一般篩檢只要 AI 有結論就不看上傳，所以 AI 寫著 STEMI 的案件永遠不會走到上傳那條路；
+而上傳那條路的 STEMI 辨識（PDF 抽字、照片 OCR）是整個功能**最大的未驗證風險**（試跑的 5 件都不是 STEMI，驗不到認得出的情形）。
+只有拿一件已知 STEMI 的案件強制兩條路都走一次，才同時驗得到「AI 欄讀不讀得到 STEMI」與「上傳的心電圖認不認得出 STEMI」。
+
+**實跑結果（2026-12-17，v1.68.1 完成當天）**：
+
+- 指定案件驗證：使用者提供的一件已知 STEMI 案件（115 年 10 月）——傳輸紀錄 1 列「成功｜STEMI」→ 結論 STEMI；
+  上傳清單 6 列、其中 2 個可能是心電圖的檔，第一個「12導程心電圖」json 檔的內容讀到 `*** STEMI ***` → 結論 STEMI（讀到 STEMI 就停，沒有再看第二個）。
+  **兩條路都認得出。**
+- 第二次試跑 5 件（114 年 11 月，接著第一次的 5 件）：5 件的註記都是「傳輸紀錄有 N 列傳了心電圖（EKG 欄有值），但 AI 兩欄都是空白」，
+  都走上傳、都是 png；其中 1 件 OCR 讀到「SEE STEMI ** PA」判成 **STEMI**，其餘 4 件非 STEMI。每件約 20～45 秒。
+- 至此 114 年 11 月已篩 10 件：STEMI 1 件、非 STEMI 9 件，還有 140 件沒篩。

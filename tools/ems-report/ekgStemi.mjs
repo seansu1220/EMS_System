@@ -15,8 +15,8 @@
  *   所以每一件都把讀到的 AI 字樣存下來，報表另有「AI 判讀字樣統計」分頁，
  *   看過實際字樣之後再回頭收緊 `config.mjs` 的 `STEMI` 規則（記得把 `logicVersion` 加 1）。
  */
-import { STEMI } from './config.mjs';
-import { rocMonthText } from './dateRange.mjs';
+import { STEMI, TEMSIS_CODE_LENGTH } from './config.mjs';
+import { getMonthRange, rocMonthText } from './dateRange.mjs';
 
 /** 每一件的結論（集中定義，避免各處字串打錯）。 */
 export const CONCLUSION = {
@@ -91,12 +91,30 @@ export const FILE_KIND = {
  * @property {string} source 見 `SOURCE`
  * @property {string} matched 判讀字樣
  * @property {string} reason 依據（寫給人看）
- * @property {{rows: AiRow[], note: string}} ai 傳輸紀錄讀到的 AI 欄
+ * @property {{rows: AiRow[], note: string, ekgRows?: number}} ai 傳輸紀錄讀到的 AI 欄
+ *   （`ekgRows`＝AI 兩欄都沒有值時，EKG 欄有值的列數，診斷用；v1.68.1 起才有）
  * @property {FileResult[]} files 看過的上傳檔
  * @property {boolean} failed 執行出錯（不是結論；續跑時會再查一次）
  * @property {{decision: string}|null} [manual] 使用者在「要你看的」分頁填的判定（蓋掉程式的結論）
  * @property {number} logicVersion 用第幾版規則跑出來的
  */
+
+/**
+ * 從 TEMSIS 推出案件所在的那個月（指定案件驗證用：查回這件時要給查詢期間；純函式）。
+ *
+ * TEMSIS 是 22 碼數字，前 8 碼是案件日期 `YYYYMMDD`。格式不對回 null，呼叫端不必開系統。
+ *
+ * @param {string} temsis
+ * @returns {import('./dateRange.mjs').MonthRange|null}
+ */
+export function monthRangeOfTemsis(temsis) {
+  const code = String(temsis ?? '').trim();
+  if (code.length !== TEMSIS_CODE_LENGTH || !/^\d+$/.test(code)) return null;
+  const year = Number(code.slice(0, 4));
+  const month = Number(code.slice(4, 6));
+  if (year < 2000 || year > 2100 || month < 1 || month > 12) return null;
+  return getMonthRange(year, month);
+}
 
 /** 全形英數與符號轉半形、轉大寫、空白收成一格。 */
 export function normalizeStemiText(text) {

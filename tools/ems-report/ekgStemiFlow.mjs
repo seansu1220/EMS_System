@@ -12,6 +12,9 @@
  *         的檔案抓回來（PDF、JSON 抽文字；照片走 OCR），看上面有沒有 STEMI 標示
  *   4. 每完成一件就存進度（一個月一份），中途關掉重跑會接著跑
  *
+ * 另有「指定案件驗證」（`stemi --check`、`runStemiCheck`，v1.68.1）：只跑使用者貼的幾件，
+ * 傳輸紀錄與上傳的心電圖兩條路都看、各自讀到什麼都印出來；不查母體、不寫 Excel、不記進度。
+ *
  * 判讀規則全部在 `ekgStemi.mjs`（純函式），這裡只負責開畫面、讀欄位、抓檔案。
  *
  * ⚠ 個資原則（與月報心電圖查核相同）：
@@ -51,6 +54,7 @@ import {
   classifyFileText,
   concludeFromFiles,
   detectStemi,
+  monthRangeOfTemsis,
   reassessFromStoredAi,
 } from './ekgStemi.mjs';
 import { queryByTemsis, readSheetInfo, readUploadPanel, resolveEkgColumns } from './ekgVerify.mjs';
@@ -78,6 +82,30 @@ import { maskCode } from './sheetFields.mjs';
  * @property {boolean} limited 依 `--limit` 沒跑完
  * @property {number} screenedThisRun 這次實際開系統篩了幾件
  */
+
+/**
+ * @typedef {{conclusion: string, matched: string, reason: string}} StemiVerdict 一條路的結論
+ */
+
+/**
+ * @typedef {Object} ScreenOptions 篩一件時的選項
+ * @property {boolean} [alwaysInspectUploads] AI 有結論也照樣看上傳（指定案件驗證用；預設 false）
+ */
+
+/**
+ * @typedef {import('./ekgStemi.mjs').StemiOutcome & {aiVerdict?: StemiVerdict, fileVerdict?: StemiVerdict}} CheckedOutcome
+ *   指定案件驗證的一件：多帶兩條路各自的結論（執行出錯時沒有）
+ */
+
+/**
+ * @typedef {Object} StemiCheckResult 指定案件驗證的一件
+ * @property {string} temsis
+ * @property {boolean} invalid TEMSIS 格式不對（沒有開系統）
+ * @property {CheckedOutcome|null} outcome 格式不對時為 null
+ */
+
+/** 指定案件驗證時，案件沒有分隊資料，分隊欄（也是存照片的檔名開頭）寫這個。 */
+const CHECK_SQUAD_LABEL = '指定案件';
 
 /** 進度檔路徑（一個月一份）。 */
 export function stemiProgressPath(monthLabel) {
@@ -149,6 +177,86 @@ export async function runStemiScreening(session, range, options = {}) {
     await closeOcr();
   }
   return result;
+}
+
+/**
+ * 指定案件驗證（`stemi --check`）：只跑這幾件，傳輸紀錄與上傳的心電圖兩條路都看。
+ *
+ * 為什麼兩邊都看：上傳那條路的 STEMI 辨識是最大的未驗證風險，一般篩檢只要 AI 有結論就不看上傳，
+ * 只有拿一件已知 STEMI 的案件強制走一次才驗得到（TOOLS_SPEC 10.11）。
+ *
+ * 不查整月母體、不寫 Excel、**不記進度**；要人看的檔案照樣存進 `心電圖照片/{YYYY-MM}/`，方便對照。
+ *
+ * @param {import('./session.mjs').EmsSession} session
+ * @param {string[]} temsisList
+ * @returns {Promise<StemiCheckResult[]>}
+ */
+export async function runStemiCheck(session, temsisList) {
+  const results = [];
+  try {
+    for (const [position, raw] of temsisList.entries()) {
+      const temsis = String(raw ?? '').trim();
+      const monthRange = monthRangeOfTemsis(temsis);
+      if (!monthRange) {
+        log.warn(`第 ${position + 1} 件 ${maskCode(temsis)}：TEMSIS 格式不對（要 22 碼數字、前 8 碼是案件日期），略過`);
+        results.push({ temsis, invalid: true, outcome: null });
+        continue;
+      }
+      log.step(`指定案件 ${position + 1} / ${temsisList.length}：${maskCode(temsis)}（查詢期間 ${monthRange.start} ~ ${monthRange.end}）`);
+      const outcome = await screenWithRetry(session, checkTarget(temsis, monthRange), monthRange, { alwaysInspectUploads: true });
+      printCheckDetail(outcome);
+      results.push({ temsis, invalid: false, outcome });
+      if (position < temsisList.length - 1) await session.page.waitForTimeout(STEMI.settleMs);
+    }
+  } finally {
+    // ⚠ 一定要收掉照片辨識的背景執行緒，否則程式跑完不會結束（見 `ekgOcr.mjs`）。
+    await closeOcr();
+  }
+  return results;
+}
+
+/**
+ * 指定案件組成要篩的一件（沒有母體資料：分隊寫「指定案件」、日期取 TEMSIS 前 8 碼）。
+ * @param {string} temsis
+ * @param {import('./dateRange.mjs').MonthRange} monthRange
+ * @returns {import('./ekgStemi.mjs').StemiCase}
+ */
+function checkTarget(temsis, monthRange) {
+  return {
+    temsis,
+    squad: CHECK_SQUAD_LABEL,
+    caseDate: `${temsis.slice(0, 4)}/${temsis.slice(4, 6)}/${temsis.slice(6, 8)}`,
+    month: monthRange.label,
+    hasProcedure: false,
+    hasTwelveLead: false,
+  };
+}
+
+/**
+ * 終端機印出驗證的細節：傳輸紀錄每一列、兩條路各自的結論、看了哪些檔。
+ * TEMSIS 已在標題遮過；**不印檔案網址**。
+ * @param {CheckedOutcome} outcome
+ */
+function printCheckDetail(outcome) {
+  if (outcome.failed || !outcome.aiVerdict || !outcome.fileVerdict) {
+    log.warn(outcome.reason);
+    return;
+  }
+  log.info('傳輸紀錄（量測時間｜AI 判讀狀態｜AI 輔助判讀）：');
+  if (outcome.ai.rows.length === 0) log.info(`　${outcome.ai.note || '沒有讀到任何列'}`);
+  for (const row of outcome.ai.rows) {
+    log.info(`　${row.time || '(空白)'}｜${row.status || '(空白)'}｜${row.result || '(空白)'}`);
+  }
+  log.info(`傳輸紀錄的結論：${outcome.aiVerdict.conclusion}——${outcome.aiVerdict.reason}`);
+
+  log.info('上傳清單看了這些檔：');
+  if (outcome.files.length === 0) log.info('　沒有看任何檔');
+  for (const file of outcome.files) {
+    const origin = file.manualAdded ? '同仁新增' : '設備連動';
+    const saved = file.savedAs ? `（已存：${file.savedAs}）` : '';
+    log.info(`　${file.fileType || '檔案'}（${fileExtension(file.fileName) || '無副檔名'}，${origin}）：${file.kind}——${file.why}${saved}`);
+  }
+  log.info(`上傳心電圖的結論：${outcome.fileVerdict.conclusion}——${outcome.fileVerdict.reason}`);
 }
 
 /** 這次是不是已經篩滿 `--limit` 件。 */
@@ -330,13 +438,14 @@ function logOutcome(outcome) {
 
 /**
  * 篩一件，出錯就重試；重試完還是錯就記成「執行出錯」（下次重跑會再試）。
- * @returns {Promise<import('./ekgStemi.mjs').StemiOutcome>}
+ * @param {ScreenOptions} [options] 原樣傳給 `screenOneCase`
+ * @returns {Promise<CheckedOutcome>}
  */
-async function screenWithRetry(session, target, monthRange) {
+async function screenWithRetry(session, target, monthRange, options = {}) {
   let lastError = '';
   for (let attempt = 1; attempt <= STEMI.maxAttemptsPerCase; attempt += 1) {
     try {
-      return await screenOneCase(session, target, monthRange);
+      return await screenOneCase(session, target, monthRange, options);
     } catch (error) {
       lastError = error instanceof Error ? error.message : String(error);
       if (attempt < STEMI.maxAttemptsPerCase) {
@@ -373,10 +482,15 @@ function baseOutcome(target) {
 
 /**
  * 篩一件。
- * @returns {Promise<import('./ekgStemi.mjs').StemiOutcome>}
+ *
+ * 一般模式：AI 有結論就採用、不看上傳。`alwaysInspectUploads`（指定案件驗證）時 AI 有結論也照樣看上傳，
+ * 整件的結論仍是「AI 有結論用 AI 的，否則用上傳的」，另外多帶 `aiVerdict`／`fileVerdict` 兩條路各自的結論。
+ *
+ * @param {ScreenOptions} [options]
+ * @returns {Promise<CheckedOutcome>}
  */
-async function screenOneCase(session, target, monthRange) {
-  const { context, page } = session;
+async function screenOneCase(session, target, monthRange, options = {}) {
+  const { page } = session;
   // TEMSIS 來自同一次匯出，系統裡一定有；查不到是畫面沒就緒，丟出去讓上層重試。
   if (await queryByTemsis(page, target.temsis, monthRange) < 0) {
     throw new Error('以 TEMSIS 查不到案件（查詢頁可能還沒就緒，稍後重試）');
@@ -385,29 +499,51 @@ async function screenOneCase(session, target, monthRange) {
   // ---- 1. 傳輸紀錄的 AI 判讀 ----
   const ai = await readAiRows(page);
   const aiVerdict = assessAiRows(ai.rows);
-  if (aiVerdict.conclusion !== CONCLUSION.noResult) {
+  if (ai.rows.length > 0) log.info(`傳輸紀錄：${ai.rows.length} 列有 AI 資料`);
+  const aiConcluded = aiVerdict.conclusion !== CONCLUSION.noResult;
+  if (aiConcluded && !options.alwaysInspectUploads) {
     return { ...baseOutcome(target), ...aiVerdict, source: SOURCE.ai, ai, files: [] };
   }
 
-  // ---- 2. 沒有 AI 判讀結果 → 看同仁上傳的心電圖 ----
-  log.info(`${aiVerdict.reason}，改看案件內部的「上傳」`);
+  // ---- 2. 沒有 AI 判讀結果（或驗證模式）→ 看同仁上傳的心電圖 ----
+  // 沒有 AI 結果時優先用 `readAiRows` 的註記：它分得出「沒有按鈕」「沒有表」「EKG 有值但 AI 空白」。
+  const aiReason = aiConcluded ? aiVerdict.reason : (ai.note || aiVerdict.reason);
+  log.info(aiConcluded ? `${aiReason}；驗證模式照樣看案件內部的「上傳」` : `${aiReason}，改看案件內部的「上傳」`);
   const files = await inspectUploads(session, target, monthRange);
+  const fileVerdict = files.problem
+    ? { conclusion: CONCLUSION.unknown, matched: '', reason: files.problem }
+    : concludeFromFiles(files.results);
+  const outcome = aiConcluded
+    ? { ...baseOutcome(target), ...aiVerdict, source: SOURCE.ai, ai, files: files.results }
+    : uploadOutcome(target, ai, aiReason, files, fileVerdict);
+  return options.alwaysInspectUploads ? { ...outcome, aiVerdict, fileVerdict } : outcome;
+}
+
+/**
+ * 沒有 AI 結論時，依上傳的心電圖組出這一件的結果。
+ * @param {import('./ekgStemi.mjs').StemiCase} target
+ * @param {import('./ekgStemi.mjs').StemiOutcome['ai']} ai
+ * @param {string} aiReason 傳輸紀錄那一步的說明（寫在 reason 前半）
+ * @param {{results: import('./ekgStemi.mjs').FileResult[], problem?: string}} files
+ * @param {StemiVerdict} fileVerdict
+ * @returns {import('./ekgStemi.mjs').StemiOutcome}
+ */
+function uploadOutcome(target, ai, aiReason, files, fileVerdict) {
   if (files.problem) {
     return {
       ...baseOutcome(target),
       conclusion: CONCLUSION.unknown,
       source: SOURCE.upload,
       matched: '',
-      reason: `${aiVerdict.reason}；${files.problem}`,
+      reason: `${aiReason}；${files.problem}`,
       ai,
       files: [],
     };
   }
-  const fileVerdict = concludeFromFiles(files.results);
   return {
     ...baseOutcome(target),
     ...fileVerdict,
-    reason: `${aiVerdict.reason}；${fileVerdict.reason}`,
+    reason: `${aiReason}；${fileVerdict.reason}`,
     source: fileVerdict.conclusion === CONCLUSION.noResult ? SOURCE.none : SOURCE.upload,
     ai,
     files: files.results,
@@ -418,15 +554,17 @@ async function screenOneCase(session, target, monthRange) {
  * 按查詢結果那一列的「傳輸紀錄」，讀 AI 那兩欄（就地換頁，不是彈出視窗）。
  *
  * 找不到按鈕、表格沒出來都**不算錯**：沒有傳輸資料的案件本來就沒有，回空陣列、改看上傳。
+ * AI 兩欄都沒有值時再數一次 EKG 欄有值的列數（`ekgRows`），註記才分得出
+ * 「有傳心電圖但 AI 空白」與「根本沒傳心電圖」（2026-12-17 試跑發現終端機分不出來）。
  *
  * @param {import('playwright-core').Page} page
- * @returns {Promise<{rows: import('./ekgStemi.mjs').AiRow[], note: string}>}
+ * @returns {Promise<{rows: import('./ekgStemi.mjs').AiRow[], note: string, ekgRows: number}>}
  */
 async function readAiRows(page) {
   const buttons = await findClickables(content(page), EKG.verify.transmissionButtons).catch(() => []);
-  if (buttons.length === 0) return { rows: [], note: `查詢結果這一列沒有「${EKG.verify.transmissionButtons[0]}」` };
+  if (buttons.length === 0) return { rows: [], note: `查詢結果這一列沒有「${EKG.verify.transmissionButtons[0]}」`, ekgRows: 0 };
   if (!await clickMatch(content(page), EKG.verify.transmissionButtons, buttons[0].index)) {
-    return { rows: [], note: '傳輸紀錄按鈕在點擊當下消失了' };
+    return { rows: [], note: '傳輸紀錄按鈕在點擊當下消失了', ekgRows: 0 };
   }
   await page.waitForLoadState('load', { timeout: 30000 }).catch(() => {});
 
@@ -443,7 +581,7 @@ async function readAiRows(page) {
     await page.waitForTimeout(500);
     found = await read(STEMI.aiResultColumns);
   }
-  if (found.headers.length === 0) return { rows: [], note: '傳輸紀錄裡沒有 AI 判讀那張表' };
+  if (found.headers.length === 0) return { rows: [], note: '傳輸紀錄裡沒有 AI 判讀那張表', ekgRows: 0 };
   // AI 輔助判讀整欄空白時，改讀判讀狀態有值的列：狀態寫「判讀中」「失敗」也是線索（統計用）。
   if (found.matched.length === 0) found = await read(STEMI.aiStatusColumns);
 
@@ -452,7 +590,31 @@ async function readAiRows(page) {
     status: item.values[wanted[1]] ?? '',
     result: item.values[wanted[2]] ?? '',
   }));
-  return { rows, note: rows.length === 0 ? '傳輸紀錄的 AI 欄都是空白' : '' };
+  if (rows.length > 0) return { rows, note: '', ekgRows: 0 };
+  const ekgRows = await countEkgRows(page);
+  return {
+    rows,
+    note: ekgRows > 0
+      ? `傳輸紀錄有 ${ekgRows} 列傳了心電圖（EKG 欄有值），但 AI 兩欄都是空白`
+      : '傳輸紀錄裡沒有心電圖的列（EKG 欄與 AI 兩欄都是空白）',
+    ekgRows,
+  };
+}
+
+/**
+ * 傳輸紀錄裡 EKG 欄有值的列數（診斷用：只要列數，量測時間以外的欄位不帶出來）。
+ * 讀不到當 0，不讓診斷拖垮篩檢。
+ * @param {import('playwright-core').Page} page
+ * @returns {Promise<number>}
+ */
+async function countEkgRows(page) {
+  const found = await findRowsWithColumnValue(
+    content(page),
+    EKG.verify.transmissionEkgColumns,
+    [STEMI.aiTimeColumns[0]],
+    { maxRows: STEMI.aiMaxRows },
+  ).catch(() => ({ headers: [], matched: [] }));
+  return found.matched.length;
 }
 
 /**

@@ -36,6 +36,8 @@
  *   npm run tool:ems -- stemi                心電圖 STEMI 篩檢（會問期間，寫月份即可，例如 114/11 到 115/11）
  *   npm run tool:ems -- stemi --from=114/11 --to=115/11   直接指定期間（逐月查詢，每月與合計的總數與 STEMI 數）
  *   npm run tool:ems -- stemi --limit=5      試跑：只篩 5 件，看 AI 欄讀出什麼字
+ *   npm run tool:ems -- stemi --check        指定案件驗證：貼幾個 TEMSIS，傳輸紀錄與上傳的心電圖兩邊都看（不寫 Excel、不記進度）
+ *   npm run tool:ems -- stemi --temsis=A,B   同上，直接指定 TEMSIS，不用互動輸入
  *
  * 任何指令都可加 --fresh-login：捨棄上次保存的登入狀態，強制重新登入。
  */
@@ -71,8 +73,8 @@ import {
   saveResult,
 } from './unlockQueue.mjs';
 import { exportBothDatasets } from './scrape.mjs';
-import { runStemiScreening } from './ekgStemiFlow.mjs';
-import { summarizeByMonth } from './ekgStemi.mjs';
+import { runStemiCheck, runStemiScreening } from './ekgStemiFlow.mjs';
+import { CONCLUSION, summarizeByMonth } from './ekgStemi.mjs';
 import {
   buildStemiWorkbook,
   printStemiSummary,
@@ -209,6 +211,7 @@ const COMMANDS = [
  * @property {boolean} verify 心電圖是否逐案查核上傳時間
  * @property {string|undefined} from 未結案案件統整的起日（`--from=`）
  * @property {string|undefined} to 未結案案件統整的迄日（`--to=`）
+ * @property {boolean} check STEMI 篩檢改跑指定案件驗證（`--check`；給了 `--temsis=` 也算）
  */
 
 /** 解析 `--limit=N`；給了不是正整數的值就直接報錯，不默默忽略。 */
@@ -258,6 +261,8 @@ function parseArgs(argv) {
     /** 未結案案件統整的日期範圍（兩個都給才算數，只給一個會在用到時報錯）。 */
     from: args.find((arg) => arg.startsWith('--from='))?.split('=')[1]?.trim() || undefined,
     to: args.find((arg) => arg.startsWith('--to='))?.split('=')[1]?.trim() || undefined,
+    /** STEMI 篩檢的指定案件驗證：只看貼上的幾件，兩條路都看（見 TOOLS_SPEC 10.11）。 */
+    check: args.includes('--check'),
   };
 }
 
@@ -1757,6 +1762,10 @@ async function resolveStemiRange(options) {
  * 期間逐月查詢；每完成一件就存進度，中途關掉重跑同一段期間會接著跑。
  */
 async function runStemiCommand(options) {
+  if (options.check || options.temsis.length > 0) {
+    await runStemiCheckCommand(options);
+    return;
+  }
   const range = await resolveStemiRange(options);
   const months = splitRangeByMonth(range);
   log.info(`篩檢期間：${range.start} ~ ${range.end}，共 ${months.length} 個月（一個月查一次，不會超過系統一次 3 個月的上限）`);
@@ -1771,6 +1780,41 @@ async function runStemiCommand(options) {
     result = await runStemiScreening(session, range, { limit: options.limit, keepRaw: options.keepRaw, decisions });
   }, { freshLogin: options.freshLogin });
   await writeStemiOutputs(range, result, options);
+}
+
+/**
+ * STEMI 篩檢的指定案件驗證（`stemi --check` 或 `stemi --temsis=A,B`；TOOLS_SPEC 10.11）。
+ * 只看這幾件、兩條路都看；不問期間、不讀「你的判定」、不寫 Excel、不記進度。
+ * @param {CliOptions} options
+ */
+async function runStemiCheckCommand(options) {
+  const temsisList = options.temsis.length > 0
+    ? options.temsis
+    : await promptTemsisList('請貼上要驗證的 TEMSIS 編號（例如一件已知是 STEMI 的案件）');
+  if (temsisList.length === 0) {
+    log.warn('沒有輸入任何 TEMSIS，結束。');
+    return;
+  }
+  log.info('這是驗證用：只看這幾件，傳輸紀錄與上傳的心電圖兩邊都看；不寫 Excel、不記進度');
+  await withSession(async (session) => {
+    printStemiCheckSummary(await runStemiCheck(session, temsisList));
+  }, { freshLogin: options.freshLogin });
+}
+
+/**
+ * 指定案件驗證跑完的彙總：每件一行（TEMSIS 只印末 4 碼）。
+ * @param {import('./ekgStemiFlow.mjs').StemiCheckResult[]} results
+ */
+function printStemiCheckSummary(results) {
+  log.step(`驗證彙總（共 ${results.length} 件）`);
+  for (const { temsis, invalid, outcome } of results) {
+    const code = maskCode(temsis);
+    if (invalid || !outcome) { log.warn(`${code}：TEMSIS 格式不對，沒有查`); continue; }
+    if (outcome.failed || !outcome.aiVerdict || !outcome.fileVerdict) { log.warn(`${code}：執行出錯（${outcome.reason}）`); continue; }
+    const text = `${code}：傳輸紀錄＝${outcome.aiVerdict.conclusion}；上傳心電圖＝${outcome.fileVerdict.conclusion}`;
+    if ([outcome.aiVerdict.conclusion, outcome.fileVerdict.conclusion].includes(CONCLUSION.stemi)) log.ok(text);
+    else log.info(text);
+  }
 }
 
 /**

@@ -18,6 +18,7 @@ import {
   detectStemi,
   finalConclusion,
   isPendingAiValue,
+  monthRangeOfTemsis,
   needsReview,
   parseStemiDecision,
   reassessFromStoredAi,
@@ -166,6 +167,20 @@ test('reassessFromStoredAi：規則改版時，有 AI 結果的用存下來的�
   assert.equal(updated.logicVersion, STEMI.logicVersion);
   assert.equal(reassessFromStoredAi(fakeOutcome('T2', '2025-11', CONCLUSION.notStemi, SOURCE.upload, { logicVersion: 0 })), null);
   assert.equal(reassessFromStoredAi({ ...stale, failed: true }), null);
+});
+
+test('monthRangeOfTemsis：前 8 碼是案件日期，回那個月；格式不對回 null', () => {
+  // 虛構的流水號（22 碼），不是真實案件。
+  assert.deepEqual(monthRangeOfTemsis('2026100510100300000001'), { label: '2026-10', start: '2026-10-01', end: '2026-10-31' });
+  assert.deepEqual(monthRangeOfTemsis('  2024021510100300000002\t'), { label: '2024-02', start: '2024-02-01', end: '2024-02-29' }, '前後空白要去掉；閏年 2 月');
+  assert.equal(monthRangeOfTemsis('202610051010030000000'), null, '21 碼');
+  assert.equal(monthRangeOfTemsis('20261005101003000000012'), null, '23 碼');
+  assert.equal(monthRangeOfTemsis('2026100510100300000A01'), null, '含英文字母');
+  assert.equal(monthRangeOfTemsis('2026130510100300000001'), null, '月份 13');
+  assert.equal(monthRangeOfTemsis('2026000510100300000001'), null, '月份 0');
+  assert.equal(monthRangeOfTemsis('1999100510100300000001'), null, '年份不在 2000～2100');
+  assert.equal(monthRangeOfTemsis(''), null);
+  assert.equal(monthRangeOfTemsis(undefined), null);
 });
 
 test('期間：寫月份就好，逐月切開，每段都在系統 3 個月的查詢上限內', () => {
