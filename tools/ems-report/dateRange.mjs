@@ -142,6 +142,98 @@ export function buildCustomRange(fromText, toText) {
 }
 
 /**
+ * 解析「月份或日期」：只寫到月份時，依 `edge` 取那個月的第一天或最後一天（純函式）。
+ *
+ * 用途是 STEMI 篩檢這種**跨好幾個月**的期間（使用者 2026-12-17：「114年11月到115年11月」），
+ * 只寫月份最自然；寫到日也照樣接受（交給 `parseUserDate`）。
+ *
+ * 月份接受：`2025-11`、`2025/11`、民國 `114/11`、`114年11月`、`11411`（民國年＋月）、`202511`。
+ * 日期另外多認 `114年11月5日`。
+ *
+ * @param {string} text
+ * @param {'start'|'end'} edge 只寫月份時取月初還是月底
+ * @returns {string} `YYYY-MM-DD`
+ */
+export function parseUserMonthOrDate(text, edge) {
+  const raw = String(text ?? '').trim();
+  // 「114年11月5日」「114 年 11 月」先換成斜線寫法。
+  const unified = raw
+    .replace(/\s+/g, '')
+    .replace(/日$/, '')
+    .replace(/[年月]/g, '/')
+    .replace(/\/$/, '');
+  const monthOnly = /^(\d{2,4})[-/.](\d{1,2})$/.exec(unified) ?? /^(\d{3,4})(\d{2})$/.exec(unified);
+  if (!monthOnly) {
+    try {
+      return parseUserDate(unified);
+    } catch {
+      throw new Error(`看不懂的月份或日期：「${raw}」（月份寫 114/11 或 2025-11，日期寫 115/09/01 或 2026-09-01）`);
+    }
+  }
+  const yearNumber = Number(monthOnly[1]);
+  const year = yearNumber < 1000 ? yearNumber + 1911 : yearNumber;
+  const month = Number(monthOnly[2]);
+  if (month < 1 || month > 12) throw new Error(`不存在的月份：「${raw}」`);
+  const range = getMonthRange(year, month);
+  return edge === 'end' ? range.end : range.start;
+}
+
+/**
+ * 由「月份或日期」組出期間（純函式）。整月到整月時標籤只寫月份（`2025-11至2026-11`），檔名才不會太長。
+ *
+ * @param {string} fromText 起（月份或日期）
+ * @param {string} toText 迄（月份或日期）
+ * @returns {MonthRange}
+ */
+export function buildMonthOrDateRange(fromText, toText) {
+  const start = parseUserMonthOrDate(fromText, 'start');
+  const end = parseUserMonthOrDate(toText, 'end');
+  if (start > end) throw new Error(`起（${start}）晚於迄（${end}），請對調後再試`);
+  const startMonth = start.slice(0, 7);
+  const endMonth = end.slice(0, 7);
+  const wholeMonths = start.endsWith('-01') && getMonthRange(Number(end.slice(0, 4)), Number(end.slice(5, 7))).end === end;
+  if (!wholeMonths) return { label: `${start}至${end}`, start, end };
+  return { label: startMonth === endMonth ? startMonth : `${startMonth}至${endMonth}`, start, end };
+}
+
+/**
+ * 把一段期間**逐月切開**（頭尾不滿一個月的照實際起訖日），回傳新陣列（純函式）。
+ *
+ * 為什麼一個月一段：系統報表一次最多查 3 個月（見 `exceedsQueryLimit`，算法還不確定，
+ * 月份差與天數兩種都要守），一個月一段一定在限制內；而且使用者要的就是「每月」的數字。
+ *
+ * @param {MonthRange} range
+ * @returns {MonthRange[]} 每段的 `label` 都是 `YYYY-MM`
+ */
+export function splitRangeByMonth(range) {
+  const chunks = [];
+  let cursor = monthIndexOf(range.start);
+  const last = monthIndexOf(range.end);
+  while (cursor <= last) {
+    const month = getMonthRange(Math.floor(cursor / 12), (cursor % 12) + 1);
+    chunks.push({
+      label: month.label,
+      start: month.start < range.start ? range.start : month.start,
+      end: month.end > range.end ? range.end : month.end,
+    });
+    cursor += 1;
+  }
+  return chunks;
+}
+
+/** `2025-11` → `114年11月`（報表上給人看的寫法）。 */
+export function rocMonthText(label) {
+  const matched = /^(\d{4})-(\d{2})$/.exec(String(label ?? ''));
+  if (!matched) return String(label ?? '');
+  return `${Number(matched[1]) - 1911}年${Number(matched[2])}月`;
+}
+
+/** `YYYY-MM-DD` 的月份序號（西元年×12＋月份−1）。 */
+function monthIndexOf(iso) {
+  return Number(iso.slice(0, 4)) * 12 + Number(iso.slice(5, 7)) - 1;
+}
+
+/**
  * 查詢期間有幾天（含頭尾）。
  * @param {MonthRange} range
  * @returns {number}

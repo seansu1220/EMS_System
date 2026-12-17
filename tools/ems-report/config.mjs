@@ -37,6 +37,7 @@ export const FEATURE_FOLDER_NAMES = {
   traffic: '二級以上因交通事故救護案件',
   openCases: '未結案案件統整',
   revisionReport: '確認同仁修改救護紀錄表',
+  stemi: '心電圖STEMI篩檢',
 };
 
 /** 目標系統（桃園市政府消防局緊急救護管理系統）。 */
@@ -249,6 +250,14 @@ export const PATHS = {
   openCasesDir: path.join(FEATURE_ROOT, FEATURE_FOLDER_NAMES.openCases),
   /** 確認同仁修改救護紀錄表（解鎖修改紀錄）：每個期間一個資料夾（見 `revisionMonthly.mjs`）。 */
   revisionReportDir: path.join(FEATURE_ROOT, FEATURE_FOLDER_NAMES.revisionReport),
+  /** 心電圖 STEMI 篩檢：每個期間一份 Excel，要人看的心電圖放在 `心電圖照片/{YYYY-MM}/`（見 `ekgStemiReport.mjs`）。 */
+  stemiDir: path.join(FEATURE_ROOT, FEATURE_FOLDER_NAMES.stemi),
+  /**
+   * STEMI 篩檢的進度檔（一個月一份，含完整 TEMSIS 與判讀結果）。
+   * 放在 `internal/` 的**子資料夾**：保留期限只清 `internal/` 最上層認得出名字的檔案，
+   * 跨十幾個月的篩檢要分好幾次跑，舊月份的進度不能被月報表的清理順手刪掉。
+   */
+  stemiProgressDir: path.join(TOOL_DIR, 'out', 'internal', 'STEMI篩檢進度'),
 };
 
 /** 等待使用者手動登入的上限（毫秒）。 */
@@ -2078,6 +2087,101 @@ export const EKG = {
      */
     abortAfterConsecutiveFailures: 5,
   },
+};
+
+/**
+ * 心電圖 STEMI 篩檢（`stemi` 指令，見 TOOLS_SPEC 第 10 章；使用者 2026-12-17 指定）。
+ *
+ * 母體與月報的心電圖傳輸率完全一樣（已結案＋送醫、EKG檢查 ∪ 12導程、排除處置勾 CPR），
+ * 期間可以任選、**逐月查詢**（系統一次最多查 3 個月，一個月一次一定在限制內，也剛好對應「每月」的數字）。
+ *
+ * 每一件的判讀順序（使用者指定）：
+ *   1. 查詢結果那一列的「傳輸紀錄」：AI 輔助判讀寫著 STEMI 就算
+ *   2. 有 AI 判讀結果、但不是 STEMI → 採用 AI 的結果，不再看上傳（使用者 2026-12-17 選的，省一半時間）
+ *   3. 完全沒有 AI 判讀結果 → 進案件內部「上傳」，把同仁上傳的心電圖抓回來看上面有沒有 STEMI 標示
+ */
+export const STEMI = {
+  /**
+   * 判讀規則的版本號。**改動判讀規則時一定要加 1**：
+   * 進度檔沿用舊結論的話，新規則等於沒生效（與 `EKG.verify.logicVersion` 同一個道理）。
+   */
+  logicVersion: 1,
+
+  /** 傳輸紀錄裡 AI 那兩欄（欄名比對前會去掉空白，`AI 輔助判讀`／`AI輔助判讀` 都認得）。 */
+  aiResultColumns: ['AI 輔助判讀'],
+  aiStatusColumns: ['AI 判讀狀態'],
+  /** 傳輸紀錄的時間欄（只拿來排序與寫在逐案結果上）。 */
+  aiTimeColumns: ['量測時間'],
+  /** 一格最多取幾個字。AI 的判讀文字可能是一長句，STEMI 不一定在開頭。 */
+  aiMaxValueLength: 200,
+  /** 傳輸紀錄最多讀幾列（一件量幾十次生命徵象的也有）。 */
+  aiMaxRows: 60,
+  /**
+   * 按下傳輸紀錄後，等 AI 欄那張表出現的上限（毫秒）。
+   * 沒有傳輸資料的案件可能根本不會出現這張表，等太久每件都白等，所以不設太長。
+   */
+  aiTableWaitMs: 8000,
+
+  /**
+   * AI 欄寫這些字樣時視為**還沒有判讀結果**（要去看上傳的心電圖）。
+   * 寧可多看一次上傳，也不要把「判讀中」「失敗」當成「AI 說不是 STEMI」。
+   */
+  aiPendingMarkers: ['未判讀', '尚未判讀', '判讀中', '等待', '排隊', '失敗', '錯誤', '無法判讀', '不適用', 'N/A', 'NA', '-', '－', '無', '空白'],
+
+  /**
+   * 明確寫著 STEMI 的字樣（**判成 STEMI**）。正規表示式，比對前已轉成半形大寫。
+   * `STEMI` 前後不能黏著其他英數字（JSON 的 `isSTEMI` 這種欄名不算），`NSTEMI` 另外認成否定。
+   */
+  strongPatterns: [
+    '(?<![A-Z0-9_])STEMI(?![A-Z0-9_])',
+    '(?<![A-Z0-9])ST[\\s-]*ELEVATION[\\s-]*(?:MI|MYOCARDIAL[\\s-]*INFARCTION)\\b',
+    '(?<![A-Z0-9])ST\\s*段?\\s*上升型?\\s*心肌梗塞',
+  ],
+  /**
+   * 照片辨識常見的誤讀（只用在照片）：5 當 S、1／L／| 當 I。
+   */
+  ocrStrongPatterns: ['(?<![A-Z0-9_])[S5]TEM[I1L|!](?![A-Z0-9_])'],
+  /**
+   * 像是 STEMI、但字面上不是 STEMI 的說法（**判成「疑似」，列給人確認**，不直接算進 STEMI）。
+   * 例如舊式心電圖機印的 `***ACUTE MI***`、單獨的「ST 段上升」。
+   */
+  weakPatterns: [
+    'ACUTE[\\s-]*(?:MI\\b|MYOCARDIAL[\\s-]*INFARCTION)',
+    '急性心肌梗塞',
+    '(?<![A-Z0-9])ST[\\s-]*ELEVATION',
+    '(?<![A-Z0-9])ST\\s*段?\\s*上升',
+  ],
+  /**
+   * 本身就是「不是 STEMI」的寫法（連寫的 `NSTEMI`、`NON-STEMI`）。
+   * 只用來把結果記成「寫明不是 STEMI」，讓統計分得出「看過、不是」與「什麼都沒寫」。
+   */
+  negatedPatterns: ['(?<![A-Z0-9_])N[\\s-]?STEMI(?![A-Z0-9_])', 'NON[\\s-]*STEMI'],
+  /** 寫在字樣**前面**就代表否定（例如 `Non-STEMI`、`NO ACUTE MI`、`非STEMI`）。 */
+  negationBefore: '(?:(?:^|[^A-Z0-9])(?:N|NON|NOT|NO)|非|無|沒有|没有|不是|不符合?|排除|未見|未達|未达|否)[\\s\\-_.:：]*$',
+  /** 寫在字樣**後面**就代表否定（例如 `STEMI: No`、`STEMI(-)`、JSON 的 `"STEMI": false`）。 */
+  negationAfter: '^["\'\\s]*(?:\\(\\s*[-－]\\s*\\)|[:：=]\\s*["\']?\\s*(?:NO|N|NEGATIVE|NEG|FALSE|0|否|無|陰性)(?![A-Z0-9])|NEGATIVE|陰性|[(（]?否[)）]?)',
+  /** 否定字樣往前、往後各看幾個字。 */
+  negationWindow: 12,
+
+  /** 一件案子最多看幾個上傳檔（文字檔先看、照片後看；找到 STEMI 就停）。 */
+  maxFilesPerCase: 6,
+
+  /** 每一件出錯時最多重試幾次（與月報查核同樣的理由：多數是畫面還沒換完就被點）。 */
+  maxAttemptsPerCase: 2,
+  /** 連續幾件出錯就先停下來（畫面改版時每件都會錯）。 */
+  abortAfterConsecutiveFailures: 5,
+  /** 每件之間的緩衝（毫秒）。 */
+  settleMs: 1500,
+
+  /** 產出檔名（前面接期間標籤）。 */
+  outputName: '心電圖STEMI篩檢',
+  /** 要人看的心電圖放在功能資料夾底下的這個子資料夾（再分月份）。 */
+  photoFolder: '心電圖照片',
+  /** 「要你看的」分頁上使用者填的欄，以及兩個可填的值。 */
+  decisionColumn: '你的判定',
+  decisions: { stemi: 'STEMI', notStemi: '不是' },
+  /** 終端機上「AI 判讀字樣統計」最多印幾種（全部寫在 Excel 的分頁裡）。 */
+  aiValuePrintLimit: 20,
 };
 
 /**

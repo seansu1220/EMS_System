@@ -33,6 +33,9 @@
  *   npm run tool:ems -- open-cases           未結案案件統整（會問日期範圍）
  *   npm run tool:ems -- open-cases --from=2026-09-01 --to=2026-09-30   直接指定日期範圍
  *   npm run tool:ems -- guides               把篩選說明印成 PDF（放在 out/篩選說明/，不必登入）
+ *   npm run tool:ems -- stemi                心電圖 STEMI 篩檢（會問期間，寫月份即可，例如 114/11 到 115/11）
+ *   npm run tool:ems -- stemi --from=114/11 --to=115/11   直接指定期間（逐月查詢，每月與合計的總數與 STEMI 數）
+ *   npm run tool:ems -- stemi --limit=5      試跑：只篩 5 件，看 AI 欄讀出什麼字
  *
  * 任何指令都可加 --fresh-login：捨棄上次保存的登入狀態，強制重新登入。
  */
@@ -41,7 +44,15 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { runAutoProbe, runInteractiveProbe } from './probe.mjs';
 import { startSession } from './session.mjs';
-import { resolveMonthRange, getRecentRange, getPreviousMonthRange, buildCustomRange, countRangeDays } from './dateRange.mjs';
+import {
+  resolveMonthRange,
+  getRecentRange,
+  getPreviousMonthRange,
+  buildCustomRange,
+  buildMonthOrDateRange,
+  countRangeDays,
+  splitRangeByMonth,
+} from './dateRange.mjs';
 import { runUnlockFlow, promptTemsisList, printUnlockSummary } from './unlock.mjs';
 import { runUnlockWatch } from './unlockWatch.mjs';
 import { resetStuckDevicesSafely } from './deviceReset.mjs';
@@ -60,6 +71,15 @@ import {
   saveResult,
 } from './unlockQueue.mjs';
 import { exportBothDatasets } from './scrape.mjs';
+import { runStemiScreening } from './ekgStemiFlow.mjs';
+import { summarizeByMonth } from './ekgStemi.mjs';
+import {
+  buildStemiWorkbook,
+  printStemiSummary,
+  readStemiDecisions,
+  stemiReportPath,
+  writeStemiReport,
+} from './ekgStemiReport.mjs';
 import { readTable, describeWorkbook } from './workbook.mjs';
 import {
   resolveSquadColumn,
@@ -169,7 +189,7 @@ const COMMANDS = [
   'run', 'ekg', 'ekg-diag', 'ekg-ohca', 'traffic', 'monthly', 'probe',
   'check-sheet', 'check-ekg-sheet',
   'unlock', 'unlock-online', 'unlock-watch', 'device-reset', 'revision-check', 'revision-report', 'sheet-sample',
-  'open-cases', 'guides',
+  'open-cases', 'guides', 'stemi',
 ];
 
 /**
@@ -177,7 +197,7 @@ const COMMANDS = [
  * @property {'probe'|'run'|'ekg'|'ekg-diag'|'ekg-ohca'|'traffic'|'monthly'|'check-sheet'
  *   |'check-ekg-sheet'|'unlock'
  *   |'unlock-online'|'unlock-watch'|'device-reset'|'revision-check'|'revision-report'|'sheet-sample'|'open-cases'
- *   |'guides'} command
+ *   |'guides'|'stemi'} command
  * @property {string|undefined} month
  * @property {boolean} keepRaw
  * @property {boolean} manual
@@ -1699,6 +1719,94 @@ async function runGuidesCommand() {
   }
 }
 
+/**
+ * 問使用者要篩哪一段期間（寫月份即可）。
+ * @returns {Promise<import('./dateRange.mjs').MonthRange>}
+ */
+async function promptStemiRange() {
+  log.step('請輸入要篩檢的期間（救護紀錄表的案件日期）');
+  log.info('寫月份就好：114/11、114年11月 或 2025-11；也可以寫到日（115/09/01）。每輸入一個按一次 Enter。');
+  for (;;) {
+    const from = await prompt('  [from] ');
+    const to = from ? await prompt('  [to]   ') : null;
+    if (!from || !to) throw new Error('沒有輸入期間，結束。');
+    try {
+      return buildMonthOrDateRange(from, to);
+    } catch (error) {
+      log.warn(`${error instanceof Error ? error.message : error}，請重新輸入`);
+    }
+  }
+}
+
+/**
+ * 決定 STEMI 篩檢的期間：`--from`/`--to` 優先，其次 `--month`，都沒有就當場問。
+ * @param {CliOptions} options
+ * @returns {Promise<import('./dateRange.mjs').MonthRange>}
+ */
+async function resolveStemiRange(options) {
+  if (options.from || options.to) {
+    if (!options.from || !options.to) throw new Error('--from 與 --to 要一起給（起與迄，寫月份即可）');
+    return buildMonthOrDateRange(options.from, options.to);
+  }
+  if (options.month) return resolveMonthRange(options.month);
+  return promptStemiRange();
+}
+
+/**
+ * 心電圖 STEMI 篩檢（使用者 2026-12-17 指定，見 TOOLS_SPEC 第 10 章）。
+ * 期間逐月查詢；每完成一件就存進度，中途關掉重跑同一段期間會接著跑。
+ */
+async function runStemiCommand(options) {
+  const range = await resolveStemiRange(options);
+  const months = splitRangeByMonth(range);
+  log.info(`篩檢期間：${range.start} ~ ${range.end}，共 ${months.length} 個月（一個月查一次，不會超過系統一次 3 個月的上限）`);
+  if (months.length > 1 && !options.limit) {
+    log.warn('期間很長：一個月兩三百件，每件約 20 秒到 1 分鐘，可能要跑很多個小時。隨時可以關掉，重跑同一段期間會接著跑。');
+  }
+  const decisions = await readStemiDecisions();
+
+  /** @type {import('./ekgStemiFlow.mjs').StemiRunResult|null} */
+  let result = null;
+  await withSession(async (session) => {
+    result = await runStemiScreening(session, range, { limit: options.limit, keepRaw: options.keepRaw, decisions });
+  }, { freshLogin: options.freshLogin });
+  await writeStemiOutputs(range, result, options);
+}
+
+/**
+ * 把篩檢結果寫成 Excel、印每月統計。
+ * @param {import('./dateRange.mjs').MonthRange} range
+ * @param {import('./ekgStemiFlow.mjs').StemiRunResult} result
+ * @param {CliOptions} options
+ */
+async function writeStemiOutputs(range, result, options) {
+  const queried = new Map(result.months.map((month) => [month.label, month]));
+  const months = result.plannedMonths.map((planned) => queried.get(planned.label)
+    ?? { label: planned.label, total: 0, cases: [], queryError: '這次沒查到' });
+  const summary = summarizeByMonth(months, result.outcomes);
+  const inPopulation = new Set(months.flatMap((month) => month.cases.map((item) => item.temsis)));
+  const outcomes = [...result.outcomes.values()].filter((item) => inPopulation.has(item.temsis));
+
+  const total = summary[summary.length - 1];
+  const notes = [
+    result.limited ? `依 --limit 只篩了 ${result.screenedThisRun} 件（試跑）` : '',
+    result.aborted ? '連續出錯而中止' : '',
+    months.some((month) => month.queryError) ? `有 ${months.filter((month) => month.queryError).length} 個月沒查成` : '',
+    total.unscreened > 0 ? `還有 ${total.unscreened} 件沒篩` : '',
+  ].filter(Boolean);
+  const note = notes.length ? `${notes.join('、')}；再跑一次同一段期間會接著跑。` : '';
+
+  printStemiSummary(summary, outcomes, note);
+  const filePath = await writeStemiReport(
+    buildStemiWorkbook({ range, summary, outcomes, note }),
+    stemiReportPath(range, options.limit !== undefined),
+  );
+  log.ok(`已寫出：${path.relative(process.cwd(), filePath)}`);
+  if (total.suspect + total.unknown > 0) {
+    log.info(`有 ${total.suspect + total.unknown} 件在「要你看的」分頁，看完填「你的判定」再跑一次，數字就會照你的判定算。`);
+  }
+}
+
 async function main() {
   const options = parseArgs(process.argv);
   log.step(`救護紀錄表查詢工具｜指令：${options.command}`);
@@ -1744,6 +1852,10 @@ async function main() {
   }
   if (options.command === 'guides') {
     await runGuidesCommand();
+    return;
+  }
+  if (options.command === 'stemi') {
+    await runStemiCommand(options);
     return;
   }
 

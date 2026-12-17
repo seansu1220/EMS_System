@@ -346,7 +346,7 @@ function queryPage(params) {
           const index = headers.findIndex((header) => normalize(header).includes(normalize(wanted)));
           if (index >= 0 && cells[index]) {
             values[wanted] = mask(cells[index].textContent || '')
-              .replace(/\s+/g, ' ').trim().slice(0, 40);
+              .replace(/\s+/g, ' ').trim().slice(0, params.maxValueLength);
           }
         }
         results.push({ marker: mask(marker).slice(0, 20), values });
@@ -1069,7 +1069,8 @@ export async function findSelectByOption(frame, optionTextCandidates) {
  * @param {import('playwright-core').Frame} frame
  * @param {string[]} columnCandidates 目標欄名（**完全相等**比對，避免 `EKG` 命中「EKG判讀狀態」）
  * @param {string[]} wantedHeaders 要取回的欄位名稱（以「包含」比對）
- * @param {{maxRows?: number, valueMarkers?: string[]}} [options]
+ * @param {{maxRows?: number, valueMarkers?: string[], maxValueLength?: number}} [options]
+ *   `maxValueLength`：每格最多取幾個字（預設 40；STEMI 篩檢讀 AI 判讀文字時放寬）。
  *   `valueMarkers`：不給就是「這一欄只要有值就算」（傳輸紀錄的 EKG 欄用法）；
  *   給了就要求該欄的**值**含有其中之一（上傳清單的「檔案類型＝12導程心電圖」用法）
  * @returns {Promise<{headers: string[], matched: {marker: string, values: Record<string,string>}[]}>}
@@ -1081,6 +1082,7 @@ export async function findRowsWithColumnValue(frame, columnCandidates, wantedHea
     wantedHeaders,
     valueMarkers: options.valueMarkers ?? [],
     maxRows: options.maxRows ?? 20,
+    maxValueLength: options.maxValueLength ?? 40,
   });
 }
 

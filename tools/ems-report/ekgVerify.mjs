@@ -774,7 +774,7 @@ function describeTiming(uploadTime, arrival) {
  *
  * @returns {Promise<{dispatchNo: string|null, arrivalText: string|null}>}
  */
-async function readSheetInfo(context, page, index) {
+export async function readSheetInfo(context, page, index) {
   const sheet = await openRecordSheet(context, content(page), UNLOCK.buttonTexts.openRecordSheet, index);
   const dispatchNo = extractLabeledValue(sheet.text, UNLOCK.sheetLabels.dispatchNo, {
     maxLength: 24,
@@ -1105,7 +1105,7 @@ async function verifyOneCase(context, page, target, range, timeContext) {
  *
  * @returns {Promise<{rows: import('./pageFinder.mjs').FileRow[], where: string}|null>}
  */
-async function readUploadPanel(context, page, temsis, reenterCase) {
+export async function readUploadPanel(context, page, temsis, reenterCase) {
   const buttons = await findClickables(content(page), EKG.verify.uploadButtons).catch(() => []);
   if (buttons.length === 0) {
     log.info('案件內部的「上傳」：這一頁沒有這個按鈕');

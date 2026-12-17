@@ -410,7 +410,7 @@ export async function inspectMediaFile(request, link, config = EKG.verify.media,
  *   | {result?: undefined, bytes: Buffer, response: import('playwright-core').APIResponse}>}
  *   有 `result`＝已經有結論（失敗或超過上限），呼叫端直接回傳它
  */
-async function fetchMediaBytes(request, href, config) {
+export async function fetchMediaBytes(request, href, config) {
   const attempts = 1 + Math.max(0, config.emptyBodyRetries ?? 0);
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
     let response;

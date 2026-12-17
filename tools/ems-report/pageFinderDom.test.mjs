@@ -184,6 +184,19 @@ const FIXTURE = `
     <td><input type="button" id="_btnDelete" name="_btnDelete" value="刪除"
       onclick="window.__deleted='A0006(^w^)2026091110100300000005(^w^)tyfd06(^w^)2026/09/06 04:00:00(^w^)DEV-6(^w^)埔心91'"></td>
   </tr>
+</table>
+<!--
+  仿 STEMI 篩檢要讀的傳輸紀錄（欄名照 2026-08 探測的實際標題，AI 兩欄中間有空白）。
+  放在最後：前面那張生命徵象表也有 EKG 欄，既有測試要先找到那一張。
+  AI 輔助判讀故意寫成超過 40 字、STEMI 在後半段，驗證不會被截掉。
+-->
+<table id="aiTable">
+  <tr>
+    <th>量測時間</th><th>儀器</th><th>血壓</th><th>EKG</th><th>AI 判讀狀態</th><th>AI 輔助判讀</th>
+  </tr>
+  <tr><td>2026/07/02 10:00:00</td><td>ZOLL</td><td>120/80</td><td>V</td><td>判讀完成</td><td>Sinus rhythm with occasional premature beats, consider STEMI</td></tr>
+  <tr><td>2026/07/02 10:05:00</td><td>ZOLL</td><td>118/76</td><td>V</td><td>判讀中</td><td></td></tr>
+  <tr><td>2026/07/02 10:09:00</td><td>ZOLL</td><td>116/70</td><td></td><td></td><td>-</td></tr>
 </table>`;
 
 /** 依序試 Chrome、Edge；兩個都沒有就回傳 null，讓整組測試略過。 */
@@ -552,4 +565,19 @@ test('線上使用狀況：表格有跨欄的版面列時照樣掃得完，不�
   const scan = await scanUsage('2026091110100300000005');
   assert.equal(scan.found, true);
   assert.equal(scan.matches.length, 2, '兩列同編號的還是要找得到');
+});
+
+test('STEMI 篩檢：傳輸紀錄的 AI 輔助判讀讀得到長字串，空白與「-」不算，只帶回點名的三欄', { skip }, async () => {
+  const wanted = ['量測時間', 'AI 判讀狀態', 'AI 輔助判讀'];
+  const found = await findRowsWithColumnValue(frame, ['AI 輔助判讀'], wanted, { maxValueLength: 200 });
+  assert.equal(found.matched.length, 1, '只有寫了判讀結果的那一列');
+  assert.match(found.matched[0].values['AI 輔助判讀'], /consider STEMI$/, '超過 40 字也要完整');
+  assert.equal(found.matched[0].values['AI 判讀狀態'], '判讀完成');
+  assert.deepEqual(Object.keys(found.matched[0].values), wanted, '血壓等其他欄不帶出來');
+
+  const byStatus = await findRowsWithColumnValue(frame, ['AI 判讀狀態'], wanted, { maxValueLength: 200 });
+  assert.deepEqual(byStatus.matched.map((row) => row.values['AI 判讀狀態']), ['判讀完成', '判讀中']);
+
+  const truncated = await findRowsWithColumnValue(frame, ['AI 輔助判讀'], wanted);
+  assert.equal(truncated.matched[0].values['AI 輔助判讀'].length, 40, '沒給 maxValueLength 時維持原本的 40 字');
 });

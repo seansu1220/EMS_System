@@ -4,6 +4,45 @@
 
 ---
 
+## 2026-12-17　小工具 v1.68.0 新增心電圖 STEMI 篩檢（可選期間、逐月統計）
+
+### 問題描述
+使用者要統計一段期間（這次是 114 年 11 月～115 年 11 月，13 個月、約 3,500 件）有做心電圖的案件，
+每個月各有幾件、其中幾件被判讀為 STEMI。人工一件一件點開傳輸紀錄與上傳的心電圖不可行。
+
+### 根本原因
+既有工具只有月報的 12 導程心電圖傳輸率（固定查上個月、看上傳時間），沒有讀 AI 判讀欄、也不能跨多個月查；
+系統報表一次最多查 3 個月（TOOLS_SPEC v1.65.0 的 `SITE.queryLimit`），長期間必須切開查。
+
+使用者 2026-12-17 的決定：
+- 母體與月報的心電圖傳輸率**完全一樣**（已結案＋送醫、EKG檢查 ∪ 12導程、排除處置勾 CPR 的 OHCA）。
+- 期間可自選、寫月份即可；程式逐月查詢，也剛好對應「每月」的數字。
+- 每件依序看：傳輸紀錄的「AI 判讀狀態」「AI 輔助判讀」寫著 STEMI 就算 → **AI 有結果但不是 STEMI 就採用 AI、不再看上傳**（全部都看上傳要約 50 小時，這樣省一半以上）→ 完全沒有 AI 結果才進案件內部「上傳」看心電圖檔上有沒有 STEMI 標示。
+- AI 欄實際寫什麼字不確定 → 先寬鬆判、每件存下字樣、試跑時統計，看過再收緊規則。
+
+### 修改的檔案與內容
+- 新增 `tools/ems-report/ekgStemi.mjs`：判讀規則（全部純函式）——`detectStemi`（明寫 STEMI、否定寫法 NSTEMI／Non-STEMI／STEMI: No／無 STEMI／JSON `"STEMI": false` 不算、ACUTE MI／急性心肌梗塞／單獨 ST 段上升只算疑似、照片 OCR 誤讀）、`assessAiRows`／`isPendingAiValue`、`classifyFileText`／`concludeFromFiles`、`parseStemiDecision`／`finalConclusion`／`needsReview`、`summarizeByMonth`、`tallyAiValues`、規則改版時用存下的 AI 字樣直接重算 `reassessFromStoredAi`。
+- 新增 `tools/ems-report/ekgStemiFlow.mjs`：瀏覽器流程——逐月三次查詢匯出（沿用 `exportEkgDatasets`）→ 排除 OHCA → 聯集；逐件以 TEMSIS 查回 → 傳輸紀錄讀 AI 兩欄（只帶回量測時間與 AI 兩欄）→ 沒有 AI 結果時讀指派案號、進案件「上傳」抓 12導程／案件影音檔（PDF、JSON 抽文字，照片走 `ekgOcr.mjs`）；每件存進度（`out/internal/STEMI篩檢進度/{YYYY-MM}.json`）、出錯重試、連續 5 件出錯中止；要人看的檔案存到 `捷徑/心電圖STEMI篩檢/心電圖照片/{YYYY-MM}/`（檔名不沿用原始檔名）；原始匯出檔每個月處理完就刪。
+- 新增 `tools/ems-report/ekgStemiReport.mjs`：`{期間}-心電圖STEMI篩檢.xlsx`（試跑多 `-試跑`），六個分頁：每月統計（含合計列）、STEMI案件、要你看的（「你的判定」下拉 STEMI／不是）、逐案結果、AI判讀字樣統計、說明；讀回功能資料夾內每一份篩檢檔填的判定；終端機印每月統計與 AI 字樣前 20 名。
+- 新增 `tools/ems-report/ekgStemi.test.mjs`：14 項單元測試（字樣與否定寫法、AI 欄結論、檔案結論、人工判定、每月統計、字樣統計、規則改版重算、期間解析與逐月切開、Excel 分頁與判定讀回）。
+- `tools/ems-report/config.mjs`：新增 `STEMI` 常數（AI 欄名、字樣規則、還沒判讀的字樣、上限、重試、產出名稱、`logicVersion`）、`FEATURE_FOLDER_NAMES.stemi`、`PATHS.stemiDir`、`PATHS.stemiProgressDir`（放在 `out/internal/` 的子資料夾，不受月報保留期限清理）。
+- `tools/ems-report/dateRange.mjs`：新增 `parseUserMonthOrDate`（`114/11`、`114年11月`、`2025-11`，也可寫到日）、`buildMonthOrDateRange`、`splitRangeByMonth`、`rocMonthText`（全部純函式）。
+- `tools/ems-report/index.mjs`：新增 `stemi` 指令（`promptStemiRange`、`resolveStemiRange`、`runStemiCommand`、`writeStemiOutputs`）；期間 `--from`／`--to` 優先，其次 `--month`，都沒有就在終端機問。
+- `tools/ems-report/pageFinder.mjs`：`findRowsWithColumnValue` 多一個 `maxValueLength` 選項（預設仍 40；AI 判讀文字可能是一長句）。
+- `tools/ems-report/ekgMedia.mjs`：`fetchMediaBytes` 改為 export 供共用（行為不變）。
+- `tools/ems-report/ekgVerify.mjs`：`readSheetInfo`、`readUploadPanel` 改為 export 供共用（行為不變）。
+- `tools/ems-report/pageFinderDom.test.mjs`：新增一項真瀏覽器測試（仿傳輸紀錄表：AI 輔助判讀超過 40 字也完整、空白與「-」不算、只帶回點名的三欄、預設仍 40 字）。
+- 新增 `捷徑/心電圖STEMI篩檢/STEMI篩檢.bat`、`STEMI篩檢-試跑5件.bat`（純 ASCII＋CRLF）、`說明.txt`（UTF-8 BOM＋CRLF，白話說明兩支捷徑、期間寫法、耗時、六個分頁、「要你看的」怎麼填、含病患資料勿外傳）；`捷徑/不常用/說明.txt` 的功能資料夾清單補上「心電圖STEMI篩檢」。
+- `tools/ems-report/README.md`：功能表、捷徑表、指令列寫法、目錄結構、目前進度補上 STEMI 篩檢。
+- `docs/TOOLS_SPEC.md` v1.68.0：新增第 10 章「心電圖 STEMI 篩檢」（目的、執行方式、自動化流程、判讀規則、進度與續跑、產出、個資保護、模組職責、測試、尚未實跑確認的項目）；0.11 資料夾樹狀圖與 `PATHS` 清單補上 `stemiDir`；第 3 章加一句指向第 10 章。
+
+### 驗證
+- `ekgStemi.test.mjs` 14 項全過；整套 `npm run tool:ems:test`（含 lint 與真瀏覽器 DOM 測試）全過。
+- **實際系統尚未跑過**：傳輸紀錄 AI 兩欄的實際字樣、上傳心電圖上 STEMI 標示的樣子、OCR 認不認得出、每件實際耗時都還沒驗證。第一次請先用 `STEMI篩檢-試跑5件.bat`，看「AI判讀字樣統計」分頁再調規則（改規則要把 `STEMI.logicVersion` 加 1）。
+- 可攜版（`scripts/make-portable.ps1`）沒有加這個功能的啟動捷徑。
+
+---
+
 ## 2026-12-10　網頁 v1.47.0 PDF 工作區可以直接放 Word、Excel、文字檔與各種圖片
 
 ### 問題描述
