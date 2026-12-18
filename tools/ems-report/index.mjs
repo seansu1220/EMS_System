@@ -36,6 +36,7 @@
  *   npm run tool:ems -- stemi                心電圖 STEMI 篩檢（會問期間，寫月份即可，例如 114/11 到 115/11）
  *   npm run tool:ems -- stemi --from=114/11 --to=115/11   直接指定期間（逐月查詢，每月與合計的總數與 STEMI 數）
  *   npm run tool:ems -- stemi --limit=5      試跑：只篩 5 件，看 AI 欄讀出什麼字
+ *   npm run tool:ems -- stemi --ai-only --from=114/11 --to=115/11   只看傳輸紀錄的 AI 判讀（不看上傳，快很多）
  *   npm run tool:ems -- stemi --check        指定案件驗證：貼幾個 TEMSIS，傳輸紀錄與上傳的心電圖兩邊都看（不寫 Excel、不記進度）
  *   npm run tool:ems -- stemi --temsis=A,B   同上，直接指定 TEMSIS，不用互動輸入
  *
@@ -74,7 +75,7 @@ import {
 } from './unlockQueue.mjs';
 import { exportBothDatasets } from './scrape.mjs';
 import { runStemiCheck, runStemiScreening } from './ekgStemiFlow.mjs';
-import { CONCLUSION, summarizeByMonth } from './ekgStemi.mjs';
+import { CONCLUSION, prepareReportOutcomes, summarizeByMonth } from './ekgStemi.mjs';
 import {
   buildStemiWorkbook,
   printStemiSummary,
@@ -164,6 +165,7 @@ import {
   UNLOCK,
   OPEN_CASES,
   GUIDES,
+  STEMI,
 } from './config.mjs';
 import { excludeOhcaCases, temsisSetOf, EXCLUDED_REASON } from './ekgExclude.mjs';
 import {
@@ -212,6 +214,7 @@ const COMMANDS = [
  * @property {string|undefined} from 未結案案件統整的起日（`--from=`）
  * @property {string|undefined} to 未結案案件統整的迄日（`--to=`）
  * @property {boolean} check STEMI 篩檢改跑指定案件驗證（`--check`；給了 `--temsis=` 也算）
+ * @property {boolean} aiOnly STEMI 篩檢只看傳輸紀錄的 AI 判讀、不看上傳（`--ai-only`；TOOLS_SPEC 10.12）
  */
 
 /** 解析 `--limit=N`；給了不是正整數的值就直接報錯，不默默忽略。 */
@@ -263,6 +266,11 @@ function parseArgs(argv) {
     to: args.find((arg) => arg.startsWith('--to='))?.split('=')[1]?.trim() || undefined,
     /** STEMI 篩檢的指定案件驗證：只看貼上的幾件，兩條路都看（見 TOOLS_SPEC 10.11）。 */
     check: args.includes('--check'),
+    /**
+     * STEMI 篩檢只看傳輸紀錄的 AI 判讀、不看上傳（使用者 2026-12-18：完整篩檢每件約 30 秒、
+     * 整段要跑二十多個小時，先單純算 AI 判讀有 STEMI 的就好；見 TOOLS_SPEC 10.12）。
+     */
+    aiOnly: args.includes('--ai-only'),
   };
 }
 
@@ -1769,15 +1777,20 @@ async function runStemiCommand(options) {
   const range = await resolveStemiRange(options);
   const months = splitRangeByMonth(range);
   log.info(`篩檢期間：${range.start} ~ ${range.end}，共 ${months.length} 個月（一個月查一次，不會超過系統一次 3 個月的上限）`);
-  if (months.length > 1 && !options.limit) {
+  if (options.aiOnly) {
+    log.info('只看傳輸紀錄的 AI 判讀：不看上傳的心電圖，每件只要幾秒；先前完整篩過的案件直接沿用存下來的 AI 欄');
+  } else if (months.length > 1 && !options.limit) {
     log.warn('期間很長：一個月兩三百件，每件約 20 秒到 1 分鐘，可能要跑很多個小時。隨時可以關掉，重跑同一段期間會接著跑。');
   }
-  const decisions = await readStemiDecisions();
+  // 「你的判定」是針對上傳照片的，只看傳輸紀錄時不採用，也就不必讀。
+  const decisions = options.aiOnly ? new Map() : await readStemiDecisions();
 
   /** @type {import('./ekgStemiFlow.mjs').StemiRunResult|null} */
   let result = null;
   await withSession(async (session) => {
-    result = await runStemiScreening(session, range, { limit: options.limit, keepRaw: options.keepRaw, decisions });
+    result = await runStemiScreening(session, range, {
+      limit: options.limit, keepRaw: options.keepRaw, aiOnly: options.aiOnly, decisions,
+    });
   }, { freshLogin: options.freshLogin });
   await writeStemiOutputs(range, result, options);
 }
@@ -1819,6 +1832,10 @@ function printStemiCheckSummary(results) {
 
 /**
  * 把篩檢結果寫成 Excel、印每月統計。
+ *
+ * 進度裡存的是原始結果；產出前依模式整理（`prepareReportOutcomes`）：只看傳輸紀錄時每件換算成
+ * 只看 AI 的版本，一般模式則把只看傳輸紀錄時沒看上傳的那些算成「還沒篩」。
+ *
  * @param {import('./dateRange.mjs').MonthRange} range
  * @param {import('./ekgStemiFlow.mjs').StemiRunResult} result
  * @param {CliOptions} options
@@ -1827,9 +1844,10 @@ async function writeStemiOutputs(range, result, options) {
   const queried = new Map(result.months.map((month) => [month.label, month]));
   const months = result.plannedMonths.map((planned) => queried.get(planned.label)
     ?? { label: planned.label, total: 0, cases: [], queryError: '這次沒查到' });
-  const summary = summarizeByMonth(months, result.outcomes);
+  const reportOutcomes = prepareReportOutcomes(result.outcomes, { aiOnly: options.aiOnly });
+  const summary = summarizeByMonth(months, reportOutcomes);
   const inPopulation = new Set(months.flatMap((month) => month.cases.map((item) => item.temsis)));
-  const outcomes = [...result.outcomes.values()].filter((item) => inPopulation.has(item.temsis));
+  const outcomes = [...reportOutcomes.values()].filter((item) => inPopulation.has(item.temsis));
 
   const total = summary[summary.length - 1];
   const notes = [
@@ -1838,14 +1856,19 @@ async function writeStemiOutputs(range, result, options) {
     months.some((month) => month.queryError) ? `有 ${months.filter((month) => month.queryError).length} 個月沒查成` : '',
     total.unscreened > 0 ? `還有 ${total.unscreened} 件沒篩` : '',
   ].filter(Boolean);
-  const note = notes.length ? `${notes.join('、')}；再跑一次同一段期間會接著跑。` : '';
+  const incompleteNote = notes.length ? `${notes.join('、')}；再跑一次同一段期間會接著跑。` : '';
+  // 只看傳輸紀錄的版本一律寫明定義（Excel 統計表下方與「不完整」的說明並存；終端機另印一行，
+  // 不混進 `printStemiSummary` 的「這不是完整結果」）。
+  const note = [options.aiOnly ? STEMI.aiOnlyDefinition : '', incompleteNote].filter(Boolean).join(' ');
 
-  printStemiSummary(summary, outcomes, note);
+  if (options.aiOnly) log.info(`這一份是${STEMI.aiOnlyDefinition}`);
+  printStemiSummary(summary, outcomes, incompleteNote);
   const filePath = await writeStemiReport(
-    buildStemiWorkbook({ range, summary, outcomes, note }),
-    stemiReportPath(range, options.limit !== undefined),
+    buildStemiWorkbook({ range, summary, outcomes, note, aiOnly: options.aiOnly }),
+    stemiReportPath(range, options.limit !== undefined, options.aiOnly),
   );
   log.ok(`已寫出：${path.relative(process.cwd(), filePath)}`);
+  if (options.aiOnly) return;
   if (total.suspect + total.unknown > 0) {
     log.info(`有 ${total.suspect + total.unknown} 件在「要你看的」分頁，看完填「你的判定」再跑一次，數字就會照你的判定算。`);
   }

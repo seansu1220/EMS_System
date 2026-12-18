@@ -4,6 +4,49 @@
 
 ---
 
+## 2026-12-18　小工具 v1.68.2 STEMI 篩檢新增「只看傳輸紀錄」模式
+
+### 問題描述
+2026-12-17 23:11 起完整執行 114/11～115/11，到 12-18 06:46 左右跑到 115 年 3 月第 103 件時登入逾時（「找不到名為 contentFrame 的 frame」連續 5 件 → 自動中止）；
+約 7.5 小時篩了約 1,000 件，每件約 30 秒（幾乎每件都走上傳）。重新登入後續跑正常，進度沒有損失。照這個速度整段期間要跑二十多個小時。
+各月執行心電圖件數：114/11＝150、114/12＝233、115/1＝278、115/2＝237、115/3＝282。
+使用者看到要跑這麼久之後決定：先單純算傳輸紀錄 AI 判讀有 STEMI 的就好。
+
+### 根本原因
+- 傳輸紀錄的 AI 判讀 114 年 12 月中才開始有（114/11 整月 AI 兩欄全空白）。
+- AI 欄實際只出現過三種字樣：AI 判讀狀態「成功」（901 列／620 件）、AI 輔助判讀「STEMI」（53 列／39 件）、AI 輔助判讀空白（848 列／581 件）——
+  **AI 判讀過、沒判成 STEMI 時，AI 輔助判讀欄是空白**。現行規則把「狀態成功＋判讀空白」當成還沒判讀，於是幾乎每件都去看上傳。
+- 這類案件裡有二十來件（到 115/3 為止，同期這類案件六百多件）上傳的「12導程心電圖」json 檔寫著 `*** STEMI ***`（心電圖機自己的判讀），
+  與系統 AI 不一致；這些該不該算還待使用者決定，所以**完整篩檢的規則不動**，另加一個只看傳輸紀錄的模式。
+
+### 修改的檔案與內容
+- `tools/ems-report/ekgStemi.mjs`：
+  - 新增純函式 `toAiOnlyOutcome`：用存下來的 `ai.rows` 換算成「只看傳輸紀錄」的版本——`assessAiRows` 有結論照用；沒有結論但有一列的 AI 判讀狀態有值且不是判讀中／失敗（`isPendingAiValue`）→ 非 STEMI；其餘 → 查無判讀結果（依據接「（只看傳輸紀錄，沒有看上傳）」）。不採用人工判定（`manual` 設 null）、`files` 為空、執行出錯原樣回傳、不改傳入物件。
+  - 新增純函式 `prepareReportOutcomes`：產出前依模式整理（`aiOnly` 逐件換算；一般模式拿掉 `uploadsSkipped` 且沒有人工判定的，統計算「還沒篩」）。
+  - `reassessFromStoredAi`：重算出 AI 結論時拿掉 `uploadsSkipped`（其他欄位與以前相同）。
+  - `StemiOutcome` 型別補 `uploadsSkipped?`。
+- `tools/ems-report/ekgStemiFlow.mjs`：`runStemiScreening` 多選項 `aiOnly`，經 `screenMonth` → `screenWithRetry` → `screenOneCase`（`ScreenOptions.skipUploads`）；`skipUploads` 時 AI 沒結論就不看上傳，回傳查無判讀結果並標 `uploadsSkipped: true`。`isSettled` 多參數 `aiOnly`：一般模式不把 `uploadsSkipped` 當已篩（之後完整篩檢會補看上傳），沒有這個欄位的舊進度判斷與以前完全相同。
+- `tools/ems-report/ekgStemiReport.mjs`：`stemiReportPath` 多第三個參數 `aiOnly`（檔名接 `-只看傳輸紀錄`，試跑時接在 `-試跑` 後面）；`buildStemiWorkbook` 多可選 `aiOnly`，說明分頁最前面寫這一版的定義。
+- `tools/ems-report/config.mjs`：`STEMI` 加 `aiOnlySuffix`、`aiOnlyDefinition`；`logicVersion` 不動。
+- `tools/ems-report/index.mjs`：新增 `--ai-only`（`CliOptions.aiOnly`）；`runStemiCommand` 在 aiOnly 時印說明、不讀人工判定、把 `aiOnly` 傳下去；`writeStemiOutputs` 先 `prepareReportOutcomes` 再統計與寫檔，aiOnly 時 Excel 統計表下方寫定義（與不完整的說明並存）、終端機另印一行定義、不提醒填判定；檔頭用法補一行。`--check`／`--temsis=` 仍優先走驗證模式。
+- `tools/ems-report/ekgStemi.test.mjs`：新增 `toAiOnlyOutcome`（4 項）、`prepareReportOutcomes`、`stemiReportPath`、只看傳輸紀錄的說明分頁、`reassessFromStoredAi` 拿掉 `uploadsSkipped` 的測試（號碼都是虛構流水號）。
+- 新增 `捷徑/心電圖STEMI篩檢/STEMI篩檢-只看傳輸紀錄.bat`（純 ASCII＋CRLF，執行 `stemi --ai-only`）；`說明.txt` 改成「四支捷徑」並補這一支的白話說明、會跑多久段補上實況。
+- `tools/ems-report/README.md`：捷徑表、指令列、目前進度。
+- `docs/TOOLS_SPEC.md` v1.68.2：10.2、10.3、10.4、10.5、10.6、10.8、10.9 補上 `--ai-only`；10.10 依完整執行的實況更新；新增 10.12「完整執行的實況與『只看傳輸紀錄』模式」。
+
+### 驗證
+- `npm run tool:ems:test`（含 lint）693 項全過（第一次跑遇到 Node 測試執行器偶發的 `Unable to deserialize cloned data`，重跑全過）。
+- **只跑了單元測試，這個模式還沒對實際系統跑過。** 不加 `--ai-only` 時，沒有 `uploadsSkipped` 的進度行為與以前完全相同。
+
+
+### 同日後續：分月多視窗跑完全期間
+- 使用者決定「心電圖檔或圖片寫 STEMI 的也要算入」，所以全期間仍用完整篩檢（不用 `--ai-only`），改成一個月一個視窗同時跑（115/4～115/11 共 8 個程序，各自 `--fresh-login`）。
+- **發現**：同一帳號同時匯出名單時系統會給錯——5 月的程序拿到 6 月的名單而連續查不到、7 月的名單多 4 件。逐件查詢沒有互相干擾（全部案件的量測時間都對得上案件日期）。同時跑時約 5% 的案件當下查不到，事後用單一視窗重跑整段期間全數查回。
+- **收尾**：單一視窗重新匯出 13 個月名單、重查出錯案件、合併報表。最終 3,420 件、判讀 STEMI 211 件（傳輸紀錄 AI 137、上傳的心電圖 74）、疑似 39、無法判定 78、還沒篩檢 0。
+- 程式沒有為多視窗另外改動；做法與注意事項（匯出不可同時進行、收尾必須單一視窗重抓名單）寫在 TOOLS_SPEC 10.13。
+
+---
+
 ## 2026-12-17　小工具 v1.68.1 STEMI 篩檢補診斷訊息、新增指定案件驗證
 
 ### 問題描述

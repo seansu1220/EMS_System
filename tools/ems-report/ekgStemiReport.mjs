@@ -2,7 +2,7 @@
  * 心電圖 STEMI 篩檢的**產出**：一份 Excel ＋ 終端機上的每月統計。
  *
  * 檔案在 `捷徑/心電圖STEMI篩檢/{期間}-心電圖STEMI篩檢.xlsx`（一個功能一個資料夾，見 `config.mjs` 的 `FEATURE_ROOT`），
- * `--limit` 試跑的檔名多 `-試跑`，不會蓋掉正式那份。分頁：
+ * `--limit` 試跑的檔名多 `-試跑`，不會蓋掉正式那份；`--ai-only`（只看傳輸紀錄，v1.68.2）再多 `-只看傳輸紀錄`。分頁：
  *
  *   1. 每月統計　　　每月與合計的「執行心電圖總數」「判讀 STEMI」（使用者 2026-12-17 要的兩個數字）與細項
  *   2. STEMI 案件　　判成 STEMI 的每一件、從哪裡看到的
@@ -46,9 +46,10 @@ const SUMMARY_HEADER = [
  * 產出檔路徑。
  * @param {import('./dateRange.mjs').MonthRange} range
  * @param {boolean} trial `--limit` 試跑
+ * @param {boolean} [aiOnly] 只看傳輸紀錄（`--ai-only`）：檔名多 `STEMI.aiOnlySuffix`，不蓋掉完整篩檢那份
  */
-export function stemiReportPath(range, trial) {
-  return path.join(PATHS.stemiDir, `${range.label}-${STEMI.outputName}${trial ? '-試跑' : ''}.xlsx`);
+export function stemiReportPath(range, trial, aiOnly = false) {
+  return path.join(PATHS.stemiDir, `${range.label}-${STEMI.outputName}${trial ? '-試跑' : ''}${aiOnly ? STEMI.aiOnlySuffix : ''}.xlsx`);
 }
 
 /**
@@ -173,6 +174,7 @@ function filesSummaryOf(outcome) {
  * @param {import('./ekgStemi.mjs').MonthSummary[]} input.summary 每月統計（最後一列是合計）
  * @param {import('./ekgStemi.mjs').StemiOutcome[]} input.outcomes 母體裡的每一件（已篩過的）
  * @param {string} input.note 非空字串＝這份不完整（試跑、中止、有月份沒查），寫在統計表下方
+ * @param {boolean} [input.aiOnly] 只看傳輸紀錄的版本（`--ai-only`）：說明分頁最前面多寫這一版的定義
  * @returns {ExcelJS.Workbook}
  */
 export function buildStemiWorkbook(input) {
@@ -211,7 +213,7 @@ export function buildStemiWorkbook(input) {
   const tallyRows = tallyAiValues(input.outcomes).map((item) => [item.column, item.value, item.rows, item.cases, item.reading]);
   buildListSheet(workbook, 'AI判讀字樣統計', 'AI 欄出現過的字樣（看看程式讀得對不對）', ['欄位', '字樣', '出現列數', '件數', '程式怎麼讀'], tallyRows);
 
-  buildGuideSheet(workbook);
+  buildGuideSheet(workbook, Boolean(input.aiOnly));
   return workbook;
 }
 
@@ -240,11 +242,19 @@ function buildReviewSheet(workbook, period, sorted) {
   sheet.getColumn(decisionColumn).width = Math.max(sheet.getColumn(decisionColumn).width ?? 0, 12);
 }
 
-/** 說明分頁：規則與怎麼用（給以後打開這份檔的人看）。 */
-function buildGuideSheet(workbook) {
+/**
+ * 說明分頁：規則與怎麼用（給以後打開這份檔的人看）。
+ * @param {ExcelJS.Workbook} workbook
+ * @param {boolean} aiOnly 只看傳輸紀錄的版本：最前面先寫這一版的定義（下面完整篩檢的步驟 3 這份沒有做）
+ */
+function buildGuideSheet(workbook, aiOnly) {
+  const aiOnlyLines = aiOnly
+    ? [`【這一份是「只看傳輸紀錄」的版本】${STEMI.aiOnlyDefinition}`, '下面寫的是完整篩檢的規則；這一份只做了第 1、2 步，「你的判定」也不採用。', '']
+    : [];
   const lines = [
     '心電圖 STEMI 篩檢：怎麼算的',
     '',
+    ...aiOnlyLines,
     '【執行心電圖總數】與月報的 12 導程心電圖傳輸率同一個母體：已結案＋送醫，有勾 EKG檢查或心電圖選 12 導程（同一件只算一次），排除處置勾 CPR 的 OHCA 案件。',
     '系統一次最多查 3 個月，所以一個月查一次。',
     '',

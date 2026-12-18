@@ -15,6 +15,9 @@
  * 另有「指定案件驗證」（`stemi --check`、`runStemiCheck`，v1.68.1）：只跑使用者貼的幾件，
  * 傳輸紀錄與上傳的心電圖兩條路都看、各自讀到什麼都印出來；不查母體、不寫 Excel、不記進度。
  *
+ * 另有「只看傳輸紀錄」（`stemi --ai-only`，v1.68.2，TOOLS_SPEC 10.12）：步驟 3c 不做，AI 沒有結論的
+ * 記成「查無判讀結果」並標 `uploadsSkipped`；與一般篩檢共用同一份進度（一般模式會回頭補看那些件的上傳）。
+ *
  * 判讀規則全部在 `ekgStemi.mjs`（純函式），這裡只負責開畫面、讀欄位、抓檔案。
  *
  * ⚠ 個資原則（與月報心電圖查核相同）：
@@ -90,6 +93,8 @@ import { maskCode } from './sheetFields.mjs';
 /**
  * @typedef {Object} ScreenOptions 篩一件時的選項
  * @property {boolean} [alwaysInspectUploads] AI 有結論也照樣看上傳（指定案件驗證用；預設 false）
+ * @property {boolean} [skipUploads] AI 沒有結論也**不看**上傳（只看傳輸紀錄，`stemi --ai-only`；預設 false）。
+ *   與 `alwaysInspectUploads` 不會同時為 true
  */
 
 /**
@@ -138,9 +143,10 @@ export async function saveMonthProgress(monthLabel, outcomes) {
  *
  * @param {import('./session.mjs').EmsSession} session
  * @param {import('./dateRange.mjs').MonthRange} range
- * @param {{limit?: number, keepRaw?: boolean,
+ * @param {{limit?: number, keepRaw?: boolean, aiOnly?: boolean,
  *   decisions?: Map<string, string|null>}} options
  *   `decisions`＝使用者在「要你看的」分頁填的判定（TEMSIS → 判定；null＝清掉了）
+ *   `aiOnly`＝只看傳輸紀錄的 AI 判讀、不看上傳（`stemi --ai-only`，TOOLS_SPEC 10.12）
  * @returns {Promise<StemiRunResult>}
  */
 export async function runStemiScreening(session, range, options = {}) {
@@ -391,7 +397,8 @@ function parseExport(filePath, label) {
 
 /** 篩一個月裡還沒做過的案件。 */
 async function screenMonth(session, population, result, state, options) {
-  const pending = population.cases.filter((item) => !isSettled(result.outcomes.get(item.temsis)));
+  const aiOnly = Boolean(options.aiOnly);
+  const pending = population.cases.filter((item) => !isSettled(result.outcomes.get(item.temsis), aiOnly));
   if (pending.length === 0) {
     log.ok(`${population.label} 全部 ${population.total} 件都篩過了`);
     return;
@@ -402,7 +409,7 @@ async function screenMonth(session, population, result, state, options) {
     if (isLimitReached(result, options)) { result.limited = true; return; }
     log.step(`${population.label} 第 ${position + 1} / ${pending.length} 件：${target.squad}　${maskCode(target.temsis)}`);
     const previous = result.outcomes.get(target.temsis);
-    const outcome = await screenWithRetry(session, target, population.range);
+    const outcome = await screenWithRetry(session, target, population.range, { skipUploads: aiOnly });
     // 使用者填過的判定不能因為重查而消失。
     result.outcomes.set(target.temsis, { ...outcome, manual: previous?.manual ?? null });
     result.screenedThisRun += 1;
@@ -421,10 +428,19 @@ async function screenMonth(session, population, result, state, options) {
   }
 }
 
-/** 已經有結論、不必再開系統的（執行出錯的會再試；使用者填過判定的一律不重查）。 */
-function isSettled(outcome) {
+/**
+ * 已經有結論、不必再開系統的（執行出錯的會再試；使用者填過判定的一律不重查）。
+ *
+ * 「只看傳輸紀錄」篩的、沒看上傳的那一件（`uploadsSkipped`）：只看傳輸紀錄時算已篩（不重跑）；
+ * **一般模式不算**——完整篩檢要回頭把上傳補看（TOOLS_SPEC 10.12）。沒有這個欄位的舊進度兩種模式都與以前相同。
+ *
+ * @param {import('./ekgStemi.mjs').StemiOutcome|undefined} outcome
+ * @param {boolean} [aiOnly] 這次是不是只看傳輸紀錄（`stemi --ai-only`）
+ */
+function isSettled(outcome, aiOnly = false) {
   if (!outcome) return false;
   if (outcome.manual) return true;
+  if (outcome.uploadsSkipped && !aiOnly) return false;
   return !outcome.failed && (outcome.logicVersion ?? 0) >= STEMI.logicVersion;
 }
 
@@ -485,6 +501,7 @@ function baseOutcome(target) {
  *
  * 一般模式：AI 有結論就採用、不看上傳。`alwaysInspectUploads`（指定案件驗證）時 AI 有結論也照樣看上傳，
  * 整件的結論仍是「AI 有結論用 AI 的，否則用上傳的」，另外多帶 `aiVerdict`／`fileVerdict` 兩條路各自的結論。
+ * `skipUploads`（只看傳輸紀錄）時 AI 沒有結論也不看上傳，記成「查無判讀結果」並標 `uploadsSkipped`。
  *
  * @param {ScreenOptions} [options]
  * @returns {Promise<CheckedOutcome>}
@@ -508,6 +525,20 @@ async function screenOneCase(session, target, monthRange, options = {}) {
   // ---- 2. 沒有 AI 判讀結果（或驗證模式）→ 看同仁上傳的心電圖 ----
   // 沒有 AI 結果時優先用 `readAiRows` 的註記：它分得出「沒有按鈕」「沒有表」「EKG 有值但 AI 空白」。
   const aiReason = aiConcluded ? aiVerdict.reason : (ai.note || aiVerdict.reason);
+  if (options.skipUploads) {
+    // 只看傳輸紀錄（`--ai-only`）：不進案件內部。記下 `uploadsSkipped`，一般模式之後會回頭補看上傳。
+    log.info(`${aiReason}，只看傳輸紀錄，不看上傳`);
+    return {
+      ...baseOutcome(target),
+      conclusion: CONCLUSION.noResult,
+      source: SOURCE.none,
+      matched: '',
+      reason: `${aiReason}；只看傳輸紀錄，沒有看上傳`,
+      ai,
+      files: [],
+      uploadsSkipped: true,
+    };
+  }
   log.info(aiConcluded ? `${aiReason}；驗證模式照樣看案件內部的「上傳」` : `${aiReason}，改看案件內部的「上傳」`);
   const files = await inspectUploads(session, target, monthRange);
   const fileVerdict = files.problem

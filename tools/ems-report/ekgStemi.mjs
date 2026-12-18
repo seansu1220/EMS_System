@@ -97,6 +97,8 @@ export const FILE_KIND = {
  * @property {boolean} failed 執行出錯（不是結論；續跑時會再查一次）
  * @property {{decision: string}|null} [manual] 使用者在「要你看的」分頁填的判定（蓋掉程式的結論）
  * @property {number} logicVersion 用第幾版規則跑出來的
+ * @property {boolean} [uploadsSkipped] 「只看傳輸紀錄」模式（`stemi --ai-only`，v1.68.2）篩的、
+ *   AI 沒有結論而**沒有看上傳**的那一件。一般模式不把它當已篩（之後完整篩檢會回頭補看上傳）
  */
 
 /**
@@ -448,8 +450,11 @@ export function reassessFromStoredAi(outcome, config = STEMI) {
   if (!outcome || outcome.failed) return null;
   const ai = assessAiRows(outcome.ai?.rows ?? [], config);
   if (ai.conclusion === CONCLUSION.noResult) return null;
+  // 重算後 AI 有結論＝本來就不必看上傳，`uploadsSkipped`（只看傳輸紀錄時沒看上傳）不再適用，拿掉；
+  // 留著的話一般模式會把這件當成還沒篩、白白重查一次。
+  const { uploadsSkipped: _skipped, ...rest } = outcome;
   return {
-    ...outcome,
+    ...rest,
     conclusion: ai.conclusion,
     source: SOURCE.ai,
     matched: ai.matched,
@@ -457,4 +462,73 @@ export function reassessFromStoredAi(outcome, config = STEMI) {
     files: [],
     logicVersion: config.logicVersion,
   };
+}
+
+/** 「只看傳輸紀錄」版的依據後面接這一句（讓人知道這件沒有看上傳）。 */
+const AI_ONLY_REASON_TAIL = '（只看傳輸紀錄，沒有看上傳）';
+
+/**
+ * 把一件的結果換算成「只看傳輸紀錄」的版本（`stemi --ai-only` 產出報表與統計用；純函式，不改傳入物件）。
+ *
+ * 使用者 2026-12-18 決定先單純算「傳輸紀錄 AI 判讀有 STEMI」的件數（TOOLS_SPEC 10.12）：
+ *   - STEMI／疑似／非 STEMI 照 `assessAiRows`（AI 輔助判讀有寫字的）
+ *   - AI 輔助判讀空白、但 AI 判讀狀態有值且不是判讀中／失敗（實際只看過「成功」）→ 非 STEMI
+ *     （AI 判讀過、沒判成 STEMI 時，系統的 AI 輔助判讀欄就是空白）
+ *   - 其餘（AI 兩欄空白，或只有判讀中／失敗）→ 查無判讀結果
+ *
+ * 進度檔裡存的永遠是原始結果（完整篩檢看過上傳的也一樣），這個換算**只在產出時做**；
+ * 人工判定是針對上傳照片的，這個版本不採用（`manual` 設為 null），上傳檔也不呈現（`files` 為空）。
+ *
+ * @param {StemiOutcome} outcome
+ * @param {typeof STEMI} [config]
+ * @returns {StemiOutcome}
+ */
+export function toAiOnlyOutcome(outcome, config = STEMI) {
+  if (outcome.failed) return outcome;
+  const rows = outcome.ai?.rows ?? [];
+  const base = { ...outcome, manual: null, files: [] };
+  const ai = assessAiRows(rows, config);
+  if (ai.conclusion !== CONCLUSION.noResult) {
+    return { ...base, conclusion: ai.conclusion, source: SOURCE.ai, matched: ai.matched, reason: ai.reason };
+  }
+  const statuses = [...new Set(rows
+    .filter((row) => !isPendingAiValue(row.status, config))
+    .map((row) => String(row.status).trim()))];
+  if (statuses.length > 0) {
+    return {
+      ...base,
+      conclusion: CONCLUSION.notStemi,
+      source: SOURCE.ai,
+      matched: '',
+      reason: `傳輸紀錄的 AI 判讀狀態「${statuses.slice(0, 3).join('／')}」，AI 輔助判讀沒有寫 STEMI`,
+    };
+  }
+  return {
+    ...base,
+    conclusion: CONCLUSION.noResult,
+    source: SOURCE.none,
+    matched: '',
+    reason: `${outcome.ai?.note || ai.reason}${AI_ONLY_REASON_TAIL}`,
+  };
+}
+
+/**
+ * 產出報表與統計前，依模式整理每一件的結果（純函式，回傳新的 Map，不改傳入的）。
+ *
+ *   - 只看傳輸紀錄（`aiOnly`）：每一件換算成 `toAiOnlyOutcome` 的版本
+ *   - 一般模式：只看傳輸紀錄時**沒看上傳**的那些（`uploadsSkipped`，且沒有人工判定）拿掉，
+ *     統計上算「還沒篩」——上傳還沒看，不能當成「查無判讀結果」
+ *
+ * @param {Map<string, StemiOutcome>} outcomes TEMSIS → 進度裡的原始結果
+ * @param {{aiOnly?: boolean}} [options]
+ * @returns {Map<string, StemiOutcome>}
+ */
+export function prepareReportOutcomes(outcomes, options = {}) {
+  const prepared = new Map();
+  for (const [temsis, outcome] of outcomes) {
+    if (options.aiOnly) { prepared.set(temsis, toAiOnlyOutcome(outcome)); continue; }
+    if (outcome.uploadsSkipped && !outcome.manual) continue;
+    prepared.set(temsis, outcome);
+  }
+  return prepared;
 }

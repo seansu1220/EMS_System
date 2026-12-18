@@ -21,11 +21,13 @@ import {
   monthRangeOfTemsis,
   needsReview,
   parseStemiDecision,
+  prepareReportOutcomes,
   reassessFromStoredAi,
   summarizeByMonth,
   tallyAiValues,
+  toAiOnlyOutcome,
 } from './ekgStemi.mjs';
-import { buildStemiWorkbook, readDecisionSheet } from './ekgStemiReport.mjs';
+import { buildStemiWorkbook, readDecisionSheet, stemiReportPath } from './ekgStemiReport.mjs';
 import {
   buildMonthOrDateRange,
   exceedsQueryLimit,
@@ -167,6 +169,114 @@ test('reassessFromStoredAi：規則改版時，有 AI 結果的用存下來的�
   assert.equal(updated.logicVersion, STEMI.logicVersion);
   assert.equal(reassessFromStoredAi(fakeOutcome('T2', '2025-11', CONCLUSION.notStemi, SOURCE.upload, { logicVersion: 0 })), null);
   assert.equal(reassessFromStoredAi({ ...stale, failed: true }), null);
+});
+
+test('reassessFromStoredAi：只看傳輸紀錄時沒看上傳的那件，重算出 AI 結論後拿掉 uploadsSkipped', () => {
+  const ai = { rows: [{ time: '', status: '', result: 'STEMI' }], note: '' };
+  const skipped = fakeOutcome('T1', '2025-12', CONCLUSION.noResult, SOURCE.none, { ai, logicVersion: 0, uploadsSkipped: true });
+  const updated = reassessFromStoredAi(skipped);
+  assert.equal(updated.conclusion, CONCLUSION.stemi);
+  assert.equal('uploadsSkipped' in updated, false, 'AI 有結論就不必看上傳');
+  assert.equal(skipped.uploadsSkipped, true, '不改到原物件');
+  const stillPending = fakeOutcome('T2', '2025-12', CONCLUSION.noResult, SOURCE.none, { logicVersion: 0, uploadsSkipped: true });
+  assert.equal(reassessFromStoredAi(stillPending), null, 'AI 還是沒結論的照舊回 null（呼叫端重查）');
+});
+
+/** 傳輸紀錄的一列（虛構）。 */
+function aiRow(status, result) {
+  return { time: '10:00', status, result };
+}
+
+test('toAiOnlyOutcome：AI 寫 STEMI 的照算，來源傳輸紀錄 AI', () => {
+  const ai = { rows: [aiRow('成功', 'STEMI')], note: '' };
+  const converted = toAiOnlyOutcome(fakeOutcome('T1', '2025-12', CONCLUSION.stemi, SOURCE.ai, { ai }));
+  assert.equal(converted.conclusion, CONCLUSION.stemi);
+  assert.equal(converted.source, SOURCE.ai);
+  assert.match(converted.matched, /STEMI/);
+});
+
+test('toAiOnlyOutcome：狀態成功＋判讀空白，原本上傳看到 STEMI → 換算成非 STEMI，不改到原物件', () => {
+  const files = [{ fileName: 'a.json', fileType: '12導程心電圖', uploadTime: '10:00', manualAdded: false, kind: FILE_KIND.stemi, why: '檔案內容讀到「STEMI」' }];
+  const original = fakeOutcome('T2', '2026-01', CONCLUSION.stemi, SOURCE.upload, { ai: { rows: [aiRow('成功', ''), aiRow('成功', '')], note: '' }, files });
+  const snapshot = structuredClone(original);
+  const converted = toAiOnlyOutcome(original);
+  assert.equal(converted.conclusion, CONCLUSION.notStemi);
+  assert.equal(converted.source, SOURCE.ai);
+  assert.equal(converted.matched, '');
+  assert.deepEqual(converted.files, []);
+  assert.match(converted.reason, /AI 判讀狀態「成功」/);
+  assert.deepEqual(original, snapshot, '原物件不能被改');
+});
+
+test('toAiOnlyOutcome：AI 兩欄空白、只有判讀中／失敗 → 查無判讀結果', () => {
+  const blank = toAiOnlyOutcome(fakeOutcome('T3', '2025-11', CONCLUSION.stemi, SOURCE.upload, {
+    ai: { rows: [], note: '傳輸紀錄有 1 列傳了心電圖（EKG 欄有值），但 AI 兩欄都是空白', ekgRows: 1 },
+  }));
+  assert.equal(blank.conclusion, CONCLUSION.noResult);
+  assert.equal(blank.source, SOURCE.none);
+  assert.match(blank.reason, /^傳輸紀錄有 1 列傳了心電圖.*（只看傳輸紀錄，沒有看上傳）$/);
+
+  const pending = toAiOnlyOutcome(fakeOutcome('T4', '2025-12', CONCLUSION.notStemi, SOURCE.upload, {
+    ai: { rows: [aiRow('判讀中', ''), aiRow('判讀失敗', '')], note: '' },
+  }));
+  assert.equal(pending.conclusion, CONCLUSION.noResult);
+  assert.match(pending.reason, /判讀中/);
+  assert.match(pending.reason, /（只看傳輸紀錄，沒有看上傳）$/);
+});
+
+test('toAiOnlyOutcome：執行出錯原樣回傳；人工判定不採用', () => {
+  const failed = fakeOutcome('T5', '2025-12', CONCLUSION.unknown, SOURCE.none, { failed: true });
+  assert.equal(toAiOnlyOutcome(failed), failed);
+
+  const manual = fakeOutcome('T6', '2025-12', CONCLUSION.unknown, SOURCE.upload, {
+    ai: { rows: [aiRow('成功', '')], note: '' }, manual: { decision: STEMI.decisions.stemi },
+  });
+  const converted = toAiOnlyOutcome(manual);
+  assert.equal(converted.manual, null);
+  assert.deepEqual(finalConclusion(converted), { conclusion: CONCLUSION.notStemi, source: SOURCE.ai });
+  assert.deepEqual(manual.manual, { decision: STEMI.decisions.stemi }, '原物件的判定還在');
+});
+
+test('prepareReportOutcomes：一般模式把沒看上傳的算還沒篩；只看傳輸紀錄時逐件換算', () => {
+  const months = [{ label: '2025-12', total: 3, cases: [{ temsis: 'T1' }, { temsis: 'T2' }, { temsis: 'T3' }] }];
+  const outcomes = new Map([
+    ['T1', fakeOutcome('T1', '2025-12', CONCLUSION.stemi, SOURCE.upload, { ai: { rows: [aiRow('成功', '')], note: '' } })],
+    ['T2', fakeOutcome('T2', '2025-12', CONCLUSION.noResult, SOURCE.none, { uploadsSkipped: true })],
+    ['T3', fakeOutcome('T3', '2025-12', CONCLUSION.noResult, SOURCE.none, { uploadsSkipped: true, manual: { decision: STEMI.decisions.notStemi } })],
+  ]);
+
+  const normal = prepareReportOutcomes(outcomes);
+  assert.deepEqual([...normal.keys()], ['T1', 'T3'], '有人工判定的留著');
+  assert.equal(normal.get('T1'), outcomes.get('T1'), '一般模式不換算');
+  const [normalRow] = summarizeByMonth(months, normal);
+  assert.deepEqual([normalRow.stemi, normalRow.notStemi, normalRow.noResult, normalRow.unscreened], [1, 1, 0, 1]);
+
+  const aiOnly = prepareReportOutcomes(outcomes, { aiOnly: true });
+  const [aiOnlyRow] = summarizeByMonth(months, aiOnly);
+  assert.deepEqual([aiOnlyRow.stemi, aiOnlyRow.notStemi, aiOnlyRow.noResult, aiOnlyRow.unscreened], [0, 1, 2, 0]);
+  assert.equal(outcomes.size, 3, '不改到傳入的 Map');
+});
+
+test('stemiReportPath：只看傳輸紀錄另存一個檔名，試跑時兩個後綴都有', () => {
+  const range = buildMonthOrDateRange('114/11', '115/11');
+  const name = (trial, aiOnly) => stemiReportPath(range, trial, aiOnly).replace(/^.*[\\/]/, '');
+  assert.equal(name(false), `2025-11至2026-11-${STEMI.outputName}.xlsx`);
+  assert.equal(name(true), `2025-11至2026-11-${STEMI.outputName}-試跑.xlsx`);
+  assert.equal(name(false, true), `2025-11至2026-11-${STEMI.outputName}${STEMI.aiOnlySuffix}.xlsx`);
+  assert.equal(name(true, true), `2025-11至2026-11-${STEMI.outputName}-試跑${STEMI.aiOnlySuffix}.xlsx`);
+});
+
+test('Excel：只看傳輸紀錄的版本，說明分頁最前面寫這一版的定義', () => {
+  const outcomes = [fakeOutcome('T0000000000000000000001', '2025-12', CONCLUSION.notStemi, SOURCE.ai)];
+  const months = [{ label: '2025-12', total: 1, cases: [{ temsis: outcomes[0].temsis }] }];
+  const summary = summarizeByMonth(months, new Map(outcomes.map((item) => [item.temsis, item])));
+  const range = buildMonthOrDateRange('114/12', '114/12');
+  const guideText = (aiOnly) => {
+    const sheet = buildStemiWorkbook({ range, summary, outcomes, note: '', aiOnly }).getWorksheet('說明');
+    return sheet.getColumn(1).values.filter(Boolean).join('\n');
+  };
+  assert.match(guideText(true), new RegExp(STEMI.aiOnlyDefinition.slice(0, 20)));
+  assert.doesNotMatch(guideText(false), /只看傳輸紀錄/);
 });
 
 test('monthRangeOfTemsis：前 8 碼是案件日期，回那個月；格式不對回 null', () => {
