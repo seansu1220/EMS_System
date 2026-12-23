@@ -1,6 +1,7 @@
 # 救護科業務管理系統 規格書（SPEC）
 
-> 版本：v1.47.0　建立日期：2026-07-22　最後更新：2026-12-10
+> 版本：v1.48.0　建立日期：2026-07-22　最後更新：2026-12-24
+> v1.48.0：新增**數據紀錄** `/records`（使用者 2026-12-24 指定：要有地方記各種形式不同的數據，能靈活增減、查看使用）——一種數據開一張表，欄位自訂、隨時增減；可直接貼上 Excel 建表；統計與圖表依欄位自動產生；新增 `datasets` 集合與安全規則（見 2.11、3）。手機版導覽列改成獨立一列
 > v1.47.0：PDF 工作區**可以直接放 Word、Excel、文字檔與各種圖片**（使用者 2026-12-10 指定）——.docx、.xlsx／.xlsm／.xls／.ods／.csv、.txt、WebP／GIF／BMP／AVIF／TIFF、iPhone 的 HEIC，加入時**在瀏覽器內**轉成 PDF 頁面（依原檔紙張排版、一頁一頁畫成圖片，文字不能選取），之後跟 PDF 一樣可以排序、塗黑、合併下載；檔案仍不上傳、沒有資料庫或安全規則異動。.doc、PowerPoint 等收不了的會說明怎麼先轉（見 2.10）
 > v1.46.1：解鎖頁**拿掉紅字結案期限**（頁首與提醒對話框，使用者 2026-12-03：不需要）；分隊未結案提醒寫出**什麼時候查詢的結果**與件數（見 2.8）
 > v1.46.0：**解鎖工單四項調整**（使用者 2026-12-03 指定）——① 申請表多一個必填的**「申請人」**姓名（工單 `applicantName`，最多 30 字，規則同步檢查、回寫結果不可改），清單的申請人欄所有角色都有；② **每月 1 日台灣時間 9 點起自動鎖上個月（含）以前**，與手動鎖定取較晚者，網頁、安全規則、本機工具同一套算法（`autoLockedThroughMonth`），不必再手動選；③ 「比對與匯出」**只留立即比對與未結案清單**，拿掉第二階段面板（本機工具與捷徑保留），頁首加結案期限「每月最後一天結案、最遲次月 1 日中午前」；④ **分隊未結案提醒**：救護科電腦找到紀錄表、讀到派遣分隊時，順便把同分隊解鎖後還沒結案的 TEMSIS 寫進 `result.squadOpenCases`，申請人頁面跳出對話框列出這些 TEMSIS（本機工具見 TOOLS_SPEC v1.67.0）（見 2.8、3）
@@ -338,6 +339,9 @@ v1.34 起與解鎖專用一樣**只進得去 `/unlock`、`/triage-tags`、`/tool
 | `/tasks/:taskId` | 業務詳情 / 編輯 / 進度 / 待辦 | 需登入且已核准（刪除僅管理員） |
 | `/categories` | 屬性管理（左）＋ 假日設定（右） | 需登入且已核准（假日匯入/刪除僅管理員） |
 | `/templates` | 待辦公版管理 | 需登入且已核准 |
+| `/records` | **數據紀錄**總覽（v1.48，見 2.11） | 需登入且已核准 |
+| `/records/new` | 新增數據表（貼上 Excel 或選範本） | 同上 |
+| `/records/:datasetId` | 單張數據表：資料／統計圖表（`?tab=stats`）／欄位設定（`?tab=settings`） | 同上（刪除資料與整張表僅管理員） |
 | `/holidays` | （v1.12.2 起併入屬性管理）自動導向 `/categories` | 同上 |
 | `/unlock` | **解鎖工單**（提出申請、查看結果）；管理員多「比對與匯出」分頁（`#revision` 直接開，v1.38） | 需登入且已核准（**三種角色都可以**） |
 | `/triage-tags` | **測試用傷票領取**（v1.21，輸入張數 → 下載 PDF） | 需登入且已核准（**三種角色都可以**） |
@@ -728,6 +732,47 @@ Excel 讀檔 `lib/pdfConvertSheetRead.ts`／整理成表格的純函式 `lib/pdf
 
 ---
 
+### 2.11 數據紀錄 `/records`（v1.48 起）
+
+記錄各種形式不同的數據。**一種數據開一張「數據表」，欄位由使用者自己決定**，欄位設定存在資料庫裡，
+新增一種數據、增減欄位都不必改程式。權限同業務：業務人員共用（可建表、改欄位、增改資料），**刪除僅管理員**。
+
+**總覽 `/records`**：依分類分組的卡片（名稱、說明、欄位、最後更新的時間與人）；搜尋名稱、分類、說明、欄名；已封存的預設不顯示。
+
+**新增 `/records/new`**，兩種開始方式，之後都進到同一個欄位設定畫面：
+- **貼上 Excel**：略過最上面的大標題（只有一格有字的列）、空白欄列與「合計／總計／小計」列（留著會讓統計變兩倍）；
+  欄位種類依內容猜，九成以上符合就算（`TYPE_INFERENCE_MIN_RATIO`），少數看不懂的照原文保留。
+  案號、`001` 這種轉成數字會失真的一律當文字。`件數（件）` 自動拆成名稱與單位。
+- **範本**（`DATASET_TEMPLATES`）：每月件數、每月達成率、各分隊每月數據、事件／活動紀錄、自己設定欄位。
+
+**欄位種類**：數字（可設單位）、月份、日期、選項、文字、是／否、**自動計算**（用兩個數字欄位算百分比、相除、相加、相減，不存進資料庫）。
+
+**增減欄位不影響已記的資料**：
+- 每筆資料以「欄位 ID → 值」存放，改名、換順序都不動資料。
+- 移除欄位只是隱藏（`hidden`），列在「已移除的欄位」，隨時可以恢復。
+- 換種類時不轉換舊資料，**讀取時才依目前種類解讀**（`readCell`）；看不懂的內容照原文顯示、標黃色、不列入統計。
+- 選項欄輸入清單沒有的內容也可以，資料裡出現過的會自動列進選單。
+
+**單張表 `/records/:id`** 三個分頁，資料與統計共用同一組篩選（年度、各選項欄位、關鍵字）：
+- **資料**：預設依第一個日期／月份欄位新到舊，點欄名改排序，最下面合計。新增一筆後保留時間與選項，方便連續輸入。
+  從 Excel 貼上時依欄名自動對欄位（對不到的提醒，可指定或新增成新欄位），跟現有資料完全相同的預設略過。下載 Excel＝目前篩選的內容。
+- **統計圖表**（`?tab=stats`）：選看什麼、怎麼算（合計／平均／最大／最小）、依什麼分、每月／每季／每年、表格再橫向分（例：月份 × 分隊）。
+  可加總的量畫柱狀，比率、平均、極值畫折線，依內容分的畫由大到小的長條。可「設為預設統計」、下載統計表。
+  - **比率一律先各自合計再相除**，不把各月百分比拿來平均（件數少的月份會被放大）；缺分子或分母的那筆整筆不算。
+  - 中間沒記的月份補成空格（「—」），不是 0；折線在那裡斷開。
+- **欄位設定**（`?tab=settings`）：改名稱、分類、說明、欄位，按「儲存設定」才生效；封存／恢復；刪除整張表（僅管理員，連同所有資料）。
+
+日期與月份可以輸入民國或西元（115/3、115年3月、2026/3/1、1150301…），資料庫存西元、畫面顯示民國。
+帶有時刻的日期視為看不懂（照原文保留），避免默默丟掉時間。
+
+**上限**（`DATASET_LIMITS`）：一張表 60 個欄位、一次貼上 1,000 筆、最多載入最近新增的 3,000 筆（超過時畫面說明統計不完整）。
+貼上區提醒**不可放病患個資**；這只是提醒，系統無法辨識內容。
+
+模組：`types/dataset`、`config/datasets`、`lib/datasetValue`（解讀與欄位檢查）、`lib/datasetPaste`（貼上解析）、
+`lib/datasetStats`（篩選、排序、統計）皆為純函式，測試為 `npm run test:dataset`。
+
+---
+
 ## 3. 資料模型（Firestore）
 
 - `users/{uid}`：{ uid, email, displayName, **role**（admin/member/**unlocker**/**emsManager**（v1.32））, **status**（pending/approved/rejected）,
@@ -768,6 +813,12 @@ Excel 讀檔 `lib/pdfConvertSheetRead.ts`／整理成表格的純函式 `lib/pdf
   （1970-01-01 是星期四，這樣剛好每個週一跳號；前端 `triageTagWeekIndex()` 與規則 `triageWeekIndex()` 同算法）。
   `lastStartSerial` 記最後一次加量的那張領取紀錄起始號，給安全規則核對用。
 
+- `datasets/{id}`（v1.48 新增）：{ name, group（分類）, description, fields[]（{id, name, type, unit, options[], formula（{operation, leftFieldId, rightFieldId} 或 null）, hidden}）,
+  archived, defaultStats（{measure, aggregation, groupBy, timeUnit, splitBy} 或 null）, ownerUid, createdAt, updatedAt, lastRecordAt, lastRecordByName }
+  ——一張數據表的定義（見 2.11）。資料有新增或修改時同一批寫入 `lastRecordAt`，總覽頁不必讀每一筆。
+- `datasets/{id}/records/{id}`（v1.48 新增）：{ values（欄位 ID → 文字／數字／是否／null；月份 `YYYY-MM`、日期 `YYYY-MM-DD`）, rowOrder（同一次貼上的第幾列）,
+  createdBy, createdByName, createdAt, updatedByName, updatedAt }——一筆資料。自動計算的欄位不存。
+
 ### 安全規則（v1.8 改版）
 - 管理員以 `request.auth.token.email` 比對白名單認定（**不讀資料庫欄位**，避免竄改文件提權）；
   白名單須與 `src/config/constants.ts` 的 `ADMIN_EMAILS` 手動保持一致。
@@ -775,6 +826,8 @@ Excel 讀檔 `lib/pdfConvertSheetRead.ts`／整理成表格的純函式 `lib/pdf
   讀取與更新須為 `isStaff()`＝已核准**且不是「解鎖專用」或「救護科管理者」**（v1.17 起；救護科管理者 v1.34 起排除）；
   建立另強制 `ownerUid == request.auth.uid`（記錄建立者）；
   **三者的 delete 皆僅管理員**（v1.8.1 起）。
+- `datasets` 與 `datasets/{id}/records`（v1.48 起）：讀、建立、更新皆須 `isStaff()`，**刪除僅管理員**；建立者強制為自己且事後不可改；
+  資料的 `createdAt` 必須是伺服器時間。欄位由使用者自訂，規則只檢查外框（名稱 1～60 字、欄位 1～60 個、`values` 為 map），不檢查每一格。
 - `holidays`：`isStaff()` 可讀（首頁計算天數要用），**寫入與刪除僅管理員**（v1.12 起）。
 - `unlockRequests`（v1.17 起）：
   - 讀：`isStaff()` 與 `isLockManager()`（v1.34，救護科管理者）看全部；其他已核准帳號**只讀得到 `requestedBy == 自己`** 的。
@@ -818,7 +871,7 @@ Excel 讀檔 `lib/pdfConvertSheetRead.ts`／整理成表格的純函式 `lib/pdf
 - `users`：本人可讀自己的文件、可改自己的一般欄位，但 **role 與 status 不可自行變更**（不可自我核准/提權）；
   列出全部帳號與變更他人狀態僅限管理員；建立時強制
   `role/status == (管理員 email ? admin/approved : member/pending)`。
-- 規則測試腳本置於 `scripts/rules.test.mjs`，執行 `npm run test:rules`（v1.30 起 **99/99 通過**，含測試用傷票 31 項、PDF 使用紀錄 16 項）。
+- 規則測試腳本置於 `scripts/rules.test.mjs`，執行 `npm run test:rules`（v1.48 為 **187/187 通過**，含測試用傷票 31 項、PDF 使用紀錄 16 項、數據紀錄 22 項）。
   啟動器 `scripts/run-rules-test.mjs` 會自動找出 JDK 21 以上的安裝並只在該次執行插入 PATH——
   因為 firebase-tools 是直接呼叫 PATH 上的 `java`（不看 JAVA_HOME），而本機另有舊版 Java 8 排在前面。
   測試套件 `@firebase/rules-unit-testing` 刻意不列入 devDependencies（避免 peer 版本衝突），
@@ -862,11 +915,12 @@ Excel 讀檔 `lib/pdfConvertSheetRead.ts`／整理成表格的純函式 `lib/pdf
 EMS_System/
 ├─ src/
 │  ├─ types/        task.ts、category.ts、checklistTemplate.ts、user.ts、holiday.ts、
-│  │                unlockRequest.ts、triageTag.ts、pdfTools.ts、pdfToolUsage.ts
+│  │                unlockRequest.ts、triageTag.ts、pdfTools.ts、pdfToolUsage.ts、dataset.ts（v1.48）
 │  ├─ config/       constants.ts（提醒工作日 7/30/3、工作日星期、預設屬性、集合名稱、ADMIN_EMAILS）、
 │  │                holidays.ts（內建 2026/2027 國定假日清單）、
 │  │                triageTag.ts（測試用傷票的號碼格式、單次上限、分隊名單與每週上限、版面尺寸、色碼）、
 │  │                pdfTools.ts（PDF 工作區的縮圖／大圖尺寸、A4、復原步數、來源色、標記參數、工具列、轉 PDF 小技巧）、
+│  │                datasets.ts（數據紀錄的欄位種類、範本、上限、圖表尺寸，v1.48）、
 │  │                localTools.ts（電腦端工具說明清單，僅管理員可見）、liquidationCalc.ts（強平價計算機的預設值與對照表倍數，v1.40）
 │  ├─ lib/          firebase.ts、taskLogic.ts、workday.ts（工作日計算）、holidayCsv.ts（日曆表解析）、
 │  │                recurrence.ts、checklistLogic.ts、permissions.ts、
@@ -876,22 +930,24 @@ EMS_System/
 │  │                pdfMarkPaint.ts（標記繪圖）、pdfWorkspaceExport.ts（輸出）、pdfUsageLogic.ts（使用紀錄彙總）、
 │  │                unlockLockLogic.ts（解鎖工單鎖定時段的月份換算與判斷，純函式，v1.32）、
 │  │                userGrouping.ts（使用者管理的分頁與角色分組，v1.36）、revisionCheckLogic.ts（立即比對／匯出的階段判斷與期間計算，v1.37、v1.38）、
-│  │                liquidationCalc.ts（逐倉強平價與所需保證金，純函式，v1.40）
+│  │                liquidationCalc.ts（逐倉強平價與所需保證金，純函式，v1.40）、
+│  │                datasetValue.ts、datasetPaste.ts、datasetStats.ts（數據紀錄，純函式，v1.48）
 │  ├─ services/     authService、taskService、categoryService、checklistTemplateService、
-│  │                userService、holidayService、unlockRequestService、unlockPolicyService（v1.32）、revisionCheckService（v1.37）、triageTagService、pdfToolUsageService
-│  ├─ hooks/        useAuth、useTasks、useCategories、useChecklistTemplates、useHolidays、usePdfWorkspace、usePdfToolUsage
+│  │                userService、holidayService、unlockRequestService、unlockPolicyService（v1.32）、revisionCheckService（v1.37）、triageTagService、pdfToolUsageService、datasetService、datasetExport（v1.48）
+│  ├─ hooks/        useAuth、useTasks、useCategories、useChecklistTemplates、useHolidays、usePdfWorkspace、usePdfToolUsage、useDatasets（v1.48）
 │  ├─ context/      authContext、AuthProvider
 │  ├─ components/   Layout、ProtectedRoute、ReminderPanel、TaskForm、HolidaySettings、
 │  │                ProgressSection、ChecklistSection、ChecklistTemplateBar、
 │  │                CompletionSection、LocalToolsGuide、PdfUsageLog、UnlockLockPanel（v1.32）、RevisionCheckPanel（v1.37）、RevisionReportPanel（v1.38）、LiquidationCalculator（v1.40）、ui；
+│  │                dataset/（數據紀錄的欄位編輯、表單、表格、篩選、貼上、統計、圖表，v1.48）、
 │  │                pdf/（PdfToolbox 工作區與檔案列、工具列、頁面清單、側邊預覽面板、大圖、下載區、共用元件）
 │  └─ pages/        LoginPage、RegisterPage、PendingApprovalPage、HomePage、NewTaskPage、
 │                   TaskDetailPage、CategoriesPage、ChecklistTemplatesPage、ToolsPage、UsersPage、
-│                   UnlockPage、TriageTagPage
+│                   UnlockPage、TriageTagPage、DatasetsPage、NewDatasetPage、DatasetDetailPage（v1.48）
 ├─ tools/           本機小工具（規格見 TOOLS_SPEC.md），不參與建置與部署
 │  └─ ems-report/   救護紀錄表查詢；out/ 為產出目錄，含個案明細，已 gitignore
 ├─ 捷徑/            雙擊執行的批次檔（啟動系統、救護預警統計、設定登入帳密…）
-├─ scripts/         rules.test.mjs（Firestore 安全規則測試）、run-rules-test.mjs（挑 JDK 21 的啟動器）、
+├─ scripts/         rules.test.mjs（Firestore 安全規則測試）、dataset.test.mjs（數據紀錄純函式測試，npm run test:dataset）、run-rules-test.mjs（挑 JDK 21 的啟動器）、
 │                   check-deps.mjs（定期安全更新檢查，npm run deps:check）
 ├─ firebase/        firestore.rules
 ├─ docs/            SPEC.md（本檔）、TOOLS_SPEC.md（小工具）、CHANGELOG.md

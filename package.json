@@ -10,6 +10,7 @@
     "build": "tsc -b && vite build",
     "preview": "vite preview",
     "test:rules": "node scripts/run-rules-test.mjs",
+    "test:dataset": "node --test scripts/dataset.test.mjs",
     "deps:check": "node scripts/check-deps.mjs",
     "tool:lint": "eslint --config tools/eslint.config.mjs tools",
     "tool:ems": "node tools/ems-report/index.mjs",

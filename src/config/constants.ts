@@ -44,6 +44,10 @@ export const COLLECTIONS = {
   unlockPolicy: 'unlockPolicy',
   /** 給本機監看的控制訊號（目前只有「立即比對」一份文件 `revisionCheck`，見 types/revisionCheck）。 */
   unlockControl: 'unlockControl',
+  /** 數據表的定義（欄位自訂，見 types/dataset；v1.48）。 */
+  datasets: 'datasets',
+  /** 數據表底下的資料（子集合 `datasets/{id}/records`）。 */
+  datasetRecords: 'records',
 } as const;
 
 /**

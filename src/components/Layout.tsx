@@ -33,7 +33,8 @@ export function Layout() {
       <header className="sticky top-0 z-10 border-b border-slate-200 bg-white/90 backdrop-blur">
         <div className="mx-auto flex max-w-5xl flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3">
           <span className="text-lg font-bold text-slate-800">{APP_NAME}</span>
-          <nav className="flex flex-1 flex-wrap items-center gap-1">
+          {/* 手機上選單自成一列、放在最下面，否則被擠成一直排、佔掉半個畫面。 */}
+          <nav className="order-last flex basis-full flex-wrap items-center gap-1 sm:order-none sm:flex-1 sm:basis-0">
             {/*
               業務管理的入口對「解鎖專用」「救護科管理者」帳號一律不顯示——那種帳號連資料都讀不到，
               放著只會讓人點進去看到一頁空的（權限最終防線仍在 Firestore 規則）。
@@ -48,6 +49,9 @@ export function Layout() {
                 </NavLink>
                 <NavLink to="/templates" className={navItemClass}>
                   待辦公版
+                </NavLink>
+                <NavLink to="/records" className={navItemClass}>
+                  數據紀錄
                 </NavLink>
               </>
             )}

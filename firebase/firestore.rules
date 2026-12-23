@@ -107,6 +107,42 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
+    // ── 數據紀錄（v1.48 起）：業務人員共用；只有管理員可刪除 ──
+    // datasets/{id}＝一張數據表的定義（欄位由使用者自訂），datasets/{id}/records/{id}＝一筆資料。
+    // 欄位種類不固定，所以規則只檢查外框（名稱、欄位數、誰建立的），不檢查每一格的內容。
+    // ⚠️ 名稱長度與欄位數上限須與 src/config/datasets.ts 的 DATASET_LIMITS 一致。
+    function datasetShapeValid() {
+      return request.resource.data.name is string
+        && request.resource.data.name.size() >= 1
+        && request.resource.data.name.size() <= 60
+        && request.resource.data.fields is list
+        && request.resource.data.fields.size() >= 1
+        && request.resource.data.fields.size() <= 60;
+    }
+
+    match /datasets/{datasetId} {
+      allow read: if isStaff();
+      allow create: if isCreatingOwn() && datasetShapeValid();
+      allow update: if isStaff()
+        && datasetShapeValid()
+        && request.resource.data.ownerUid == resource.data.ownerUid;
+      allow delete: if isAdmin();
+
+      match /records/{recordId} {
+        allow read: if isStaff();
+        allow create: if isStaff()
+          && request.resource.data.createdBy == request.auth.uid
+          && request.resource.data.createdAt == request.time
+          && request.resource.data.values is map;
+        // 可以改內容，但不能改掉是誰、什麼時候建立的。
+        allow update: if isStaff()
+          && request.resource.data.createdBy == resource.data.createdBy
+          && request.resource.data.createdAt == resource.data.createdAt
+          && request.resource.data.values is map;
+        allow delete: if isAdmin();
+      }
+    }
+
     // ── 國定假日（辦公日曆表）：業務人員可讀（首頁天數計算要用），
     //    但只有管理員能匯入/刪除——這份資料會改變所有人看到的剩餘天數。
     match /holidays/{year} {

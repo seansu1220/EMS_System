@@ -79,15 +79,18 @@ export function FieldLabel({
   required = false,
   optional = false,
   hint,
+  htmlFor,
 }: {
   children: ReactNode;
   required?: boolean;
   optional?: boolean;
   /** 接在標題後方的灰色補充說明。 */
   hint?: string;
+  /** 對應輸入框的 id（點標籤就能跳到輸入框）。 */
+  htmlFor?: string;
 }) {
   return (
-    <label className="mb-1 block text-sm font-medium text-slate-700">
+    <label htmlFor={htmlFor} className="mb-1 block text-sm font-medium text-slate-700">
       {children}
       {required && <span className="ml-0.5 text-red-500">*</span>}
       {optional && <span className="ml-1 text-xs text-slate-400">選填</span>}
@@ -95,6 +98,10 @@ export function FieldLabel({
     </label>
   );
 }
+
+/** 不含寬度的輸入框 class：要自訂寬度時用這個（INPUT_CLASS 再加 w-auto 會被 w-full 蓋過去）。 */
+export const INPUT_BASE_CLASS =
+  'rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 focus:border-slate-500 focus:outline-none';
 
 /** 統一樣式的輸入框 class（供 input/select/textarea 共用）。 */
 export const INPUT_CLASS =

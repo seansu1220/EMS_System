@@ -25,6 +25,8 @@
  *    v1.46 起每月 1 日台灣時間 9 點自動鎖上個月（含）以前，與手動設定取較晚者；
  *    測試的月份一律依「現在」計算（`AUTO_LOCKED_MONTH`），哪一天跑都成立。
  * 8. **申請人姓名**（v1.46）：送單必填、最多 30 字，回寫結果時不可竄改。
+ * 9. **數據紀錄**（v1.48）：業務人員可建表、改欄位、增改資料，不可冒名、不可刪除；
+ *    解鎖專用與待審核帳號完全讀不到；一次批次寫入 400 筆不會撞到規則的讀取上限。
  */
 import { readFileSync } from 'node:fs';
 import {
@@ -995,6 +997,42 @@ await check('管理員可讀使用紀錄', assertSucceeds(getDocs(collection(adm
 await check('使用紀錄不可修改（管理員也不行）', assertFails(updateDoc(doc(admin, 'pdfToolUsage/u-1'), { pageCount: 99 })));
 await check('成員不可刪除使用紀錄', assertFails(deleteDoc(doc(member, 'pdfToolUsage/u-1'))));
 await check('管理員可刪除使用紀錄（過期清理）', assertSucceeds(deleteDoc(doc(admin, 'pdfToolUsage/u-1'))));
+
+// ── 數據紀錄（v1.48）──
+const dataset = (ownerUid, extra = {}) => ({
+  name: '每月件數', group: '', description: '', archived: false, defaultStats: null, ownerUid,
+  fields: [{ id: 'count', name: '件數', type: 'number', unit: '件', options: [], formula: null, hidden: false }],
+  createdAt: serverTimestamp(), updatedAt: serverTimestamp(), ...extra,
+});
+const datasetRecord = (createdBy, extra = {}) => ({
+  values: { count: 3 }, rowOrder: 0, createdBy, createdByName: '測試',
+  createdAt: serverTimestamp(), updatedAt: serverTimestamp(), ...extra,
+});
+await check('成員可建立數據表', assertSucceeds(setDoc(doc(member, 'datasets/ds-1'), dataset('member-uid'))));
+await check('不可冒名建立數據表', assertFails(setDoc(doc(member, 'datasets/ds-2'), dataset('admin-uid'))));
+await check('數據表不可沒有名稱', assertFails(setDoc(doc(member, 'datasets/ds-2'), dataset('member-uid', { name: '' }))));
+await check('數據表不可沒有欄位', assertFails(setDoc(doc(member, 'datasets/ds-2'), dataset('member-uid', { fields: [] }))));
+await check('解鎖專用帳號不可建立數據表', assertFails(setDoc(doc(unlocker, 'datasets/ds-2'), dataset('unlocker-uid'))));
+await check('解鎖專用帳號讀不到數據表', assertFails(getDoc(doc(unlocker, 'datasets/ds-1'))));
+await check('待審核者讀不到數據表', assertFails(getDocs(collection(pending, 'datasets'))));
+await check('成員可改數據表欄位', assertSucceeds(updateDoc(doc(member, 'datasets/ds-1'), { description: '改過' })));
+await check('不可改掉數據表建立者', assertFails(updateDoc(doc(member, 'datasets/ds-1'), { ownerUid: 'admin-uid' })));
+await check('成員可新增資料', assertSucceeds(setDoc(doc(member, 'datasets/ds-1/records/r-1'), datasetRecord('member-uid'))));
+await check('不可冒名新增資料', assertFails(setDoc(doc(member, 'datasets/ds-1/records/r-2'), datasetRecord('admin-uid'))));
+await check('資料建立時間必須是伺服器時間', assertFails(setDoc(doc(member, 'datasets/ds-1/records/r-2'), datasetRecord('member-uid', { createdAt: new Date('2020-01-01') }))));
+await check('成員可修改資料內容', assertSucceeds(updateDoc(doc(member, 'datasets/ds-1/records/r-1'), { values: { count: 5 } })));
+await check('不可改掉資料建立者', assertFails(updateDoc(doc(member, 'datasets/ds-1/records/r-1'), { createdBy: 'admin-uid' })));
+await check('成員可列出資料', assertSucceeds(getDocs(collection(member, 'datasets/ds-1/records'))));
+await check('解鎖專用帳號讀不到資料', assertFails(getDocs(collection(unlocker, 'datasets/ds-1/records'))));
+await check('解鎖專用帳號不可新增資料', assertFails(setDoc(doc(unlocker, 'datasets/ds-1/records/r-3'), datasetRecord('unlocker-uid'))));
+const bulk = writeBatch(member);
+for (let index = 0; index < 400; index += 1) bulk.set(doc(member, `datasets/ds-1/records/bulk-${index}`), datasetRecord('member-uid', { rowOrder: index }));
+bulk.update(doc(member, 'datasets/ds-1'), { lastRecordAt: serverTimestamp(), lastRecordByName: '測試' });
+await check('成員可一次批次寫入 400 筆', assertSucceeds(bulk.commit()));
+await check('成員不可刪除資料', assertFails(deleteDoc(doc(member, 'datasets/ds-1/records/r-1'))));
+await check('成員不可刪除數據表', assertFails(deleteDoc(doc(member, 'datasets/ds-1'))));
+await check('管理員可刪除資料', assertSucceeds(deleteDoc(doc(admin, 'datasets/ds-1/records/r-1'))));
+await check('管理員可刪除數據表', assertSucceeds(deleteDoc(doc(admin, 'datasets/ds-1'))));
 
 // ── 7. 未登入者 ──
 const anon = testEnv.unauthenticatedContext().firestore();

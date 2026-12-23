@@ -9,6 +9,9 @@ import { NewTaskPage } from './pages/NewTaskPage';
 import { TaskDetailPage } from './pages/TaskDetailPage';
 import { CategoriesPage } from './pages/CategoriesPage';
 import { ChecklistTemplatesPage } from './pages/ChecklistTemplatesPage';
+import { DatasetsPage } from './pages/DatasetsPage';
+import { NewDatasetPage } from './pages/NewDatasetPage';
+import { DatasetDetailPage } from './pages/DatasetDetailPage';
 import { ToolsPage } from './pages/ToolsPage';
 import { UnlockPage } from './pages/UnlockPage';
 import { TriageTagPage } from './pages/TriageTagPage';
@@ -55,6 +58,10 @@ export default function App() {
         <Route path="tasks/:taskId" element={<TaskDetailPage />} />
         <Route path="categories" element={<CategoriesPage />} />
         <Route path="templates" element={<ChecklistTemplatesPage />} />
+        {/* 數據紀錄：欄位自訂的數據表（v1.48）。 */}
+        <Route path="records" element={<DatasetsPage />} />
+        <Route path="records/new" element={<NewDatasetPage />} />
+        <Route path="records/:datasetId" element={<DatasetDetailPage />} />
         {/* 假日設定已併入屬性管理（v1.12.2）；舊網址/書籤導向新位置。 */}
         <Route path="holidays" element={<Navigate to="/categories" replace />} />
         {/* 使用者管理：頁面內再檢查管理員身分，非管理員導回首頁。 */}

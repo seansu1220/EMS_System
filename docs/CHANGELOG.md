@@ -4,6 +4,34 @@
 
 ---
 
+## 2026-12-24　網頁 v1.48.0 新增「數據紀錄」：欄位自訂的數據表，統計圖表自動產生
+
+### 問題描述
+使用者想在網頁裡有個地方記錄各項數據，但數據的形式有很多種，不知道怎麼設計才能靈活增減、查看使用。
+
+### 根本原因
+網頁原本每種資料都是寫死的欄位，多一種數據就要改程式。數據形式不固定時，欄位本身必須是資料而不是程式。
+
+### 修改的檔案與內容
+- 新增 `src/types/dataset.ts`、`src/config/datasets.ts`：數據表、欄位、資料、統計的型別；欄位種類、五種範本、上限、圖表尺寸。
+- 新增 `src/lib/datasetValue.ts`：民國／西元日期月份、數字解讀，自動計算，欄位檢查。讀取時才依欄位種類解讀，換種類不動舊資料。
+- 新增 `src/lib/datasetPaste.ts`：Excel 貼上解析（引號、格內換行、大標題、合計列）、猜欄位種類、依欄名對應、略過重複。
+- 新增 `src/lib/datasetStats.ts`：篩選、排序、分組統計、橫向展開、刻度。比率先合計再相除；沒記的月份補空不補 0。
+- 新增 `src/services/datasetService.ts`、`datasetExport.ts`、`src/hooks/useDatasets.ts`。
+- 新增 `src/components/dataset/`、`src/pages/DatasetsPage.tsx`、`NewDatasetPage.tsx`、`DatasetDetailPage.tsx`；`src/App.tsx`、`Layout.tsx` 加路由與導覽。
+- `src/components/Layout.tsx`：手機上導覽選單自成一列（原本被擠成一直排，佔掉近半個畫面）。
+- `src/components/ui.tsx`：新增 `INPUT_BASE_CLASS`（不含寬度；`INPUT_CLASS` 加 `w-auto` 會被 `w-full` 蓋過）；`FieldLabel` 多 `htmlFor`。
+- `firebase/firestore.rules`：新增 `datasets` 與子集合 `records`，業務人員共用、刪除僅管理員。
+- 新增 `scripts/dataset.test.mjs`（`npm run test:dataset`）；`scripts/rules.test.mjs` 加數據紀錄 22 項。
+- `docs/SPEC.md` v1.48.0（2.7、2.11、3、5）。
+
+### 驗證
+- `npm run test:dataset` 15 項、`npm run test:rules` 187 項全過。
+- 在本機模擬資料庫實際操作一輪：貼上 Excel 建表、新增、修改、再次貼上（略過重複、新增欄位）、兩種下載、三種圖表、移除與恢復欄位、刪除、手機寬度。
+  只用管理員帳號操作過畫面；一般使用者的權限由安全規則測試涵蓋。
+
+---
+
 ## 2026-12-18　小工具 v1.68.2 STEMI 篩檢新增「只看傳輸紀錄」模式
 
 ### 問題描述
