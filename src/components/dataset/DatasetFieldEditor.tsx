@@ -14,9 +14,9 @@ import {
 } from '@dnd-kit/core';
 import { SortableContext, arrayMove, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
-import { COMPUTED_OPERATIONS, FIELD_TYPE_OPTIONS, PERCENT_UNIT } from '../../config/datasets';
+import { COMPUTED_OPERATIONS, FIELD_TYPE_OPTIONS, PERCENT_UNIT, STATS_AGGREGATIONS } from '../../config/datasets';
 import { changeFieldType, createField } from '../../lib/datasetValue';
-import type { ComputedFormula, ComputedOperation, DatasetField, DatasetFieldType } from '../../types/dataset';
+import type { ComputedFormula, ComputedOperation, DatasetField, DatasetFieldType, StatsAggregation } from '../../types/dataset';
 import { Button, INPUT_BASE_CLASS } from '../ui';
 
 export function DatasetFieldEditor({
@@ -154,7 +154,12 @@ function FieldRow({
             placeholder="單位"
             className={`${INPUT_BASE_CLASS} w-20`}
             value={field.unit}
-            onChange={(event) => onChange({ ...field, unit: event.target.value })}
+            onChange={(event) => {
+              const unit = event.target.value;
+              // 百分比加總沒有意義，改成平均；其他單位維持使用者選的。
+              const aggregation = unit === PERCENT_UNIT && field.aggregation === 'sum' ? 'average' : field.aggregation;
+              onChange({ ...field, unit, aggregation });
+            }}
           />
         )}
         <button
@@ -181,7 +186,23 @@ function FieldRow({
               })}
           />
         )}
-        {field.type !== 'select' && field.type !== 'computed' && (
+        {field.type === 'number' && (
+          <label className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+            看季、年時，各月數字
+            <select
+              className="rounded border border-slate-300 bg-white px-2 py-1 text-xs text-slate-700"
+              value={field.aggregation}
+              onChange={(event) => onChange({ ...field, aggregation: event.target.value as StatsAggregation })}
+            >
+              {STATS_AGGREGATIONS.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        {field.type !== 'select' && field.type !== 'computed' && field.type !== 'number' && (
           <p className="text-xs text-slate-400">{typeHint}</p>
         )}
       </div>

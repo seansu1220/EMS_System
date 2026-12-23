@@ -8,7 +8,7 @@ import { build } from 'esbuild';
 
 const bundled = await build({
   stdin: {
-    contents: ['datasetValue', 'datasetPaste', 'datasetStats'].map((name) => `export * from './src/lib/${name}';`).join('\n')
+    contents: ['datasetValue', 'datasetPaste', 'datasetStats', 'datasetReport'].map((name) => `export * from './src/lib/${name}';`).join('\n')
       + "\nexport * from './src/config/datasets';",
     resolveDir: process.cwd(),
     loader: 'ts',
@@ -141,9 +141,9 @@ test('篩選與排序；空白固定排最後', () => {
     { month: '2025-01', squad: '中路分隊', count: 5 },
     { squad: '大湳分隊' },
   ]);
-  assert.equal(lib.filterRecords(squadFields, records, { ...lib.EMPTY_FILTER, year: '2026' }).length, 1);
-  assert.equal(lib.filterRecords(squadFields, records, { ...lib.EMPTY_FILTER, choices: { squad: '大湳分隊' } }).length, 2);
-  assert.equal(lib.filterRecords(squadFields, records, { ...lib.EMPTY_FILTER, searchText: '114 年' }).length, 1);
+  assert.equal(lib.filterRecords(squadFields, records, lib.EMPTY_FILTER, { start: '2026-01', end: '2026-12' }).length, 1);
+  assert.equal(lib.filterRecords(squadFields, records, { ...lib.EMPTY_FILTER, choices: { squad: '大湳分隊' } }, null).length, 2);
+  assert.equal(lib.filterRecords(squadFields, records, { ...lib.EMPTY_FILTER, searchText: '114 年' }, null).length, 1);
   for (const descending of [true, false]) {
     assert.equal(lib.sortRecords(squadFields, records, { fieldId: 'count', descending }).at(-1).id, 'r2');
   }
@@ -163,6 +163,84 @@ test('欄位檢查', () => {
   assert.match(lib.validateFields([rateFields[0], { ...rateFields[1], name: '月份' }]), /兩個欄位都叫/);
   assert.match(lib.validateFields(rateFields.filter((field) => field.id !== 'total')), /還沒選好/);
   for (const template of lib.DATASET_TEMPLATES) assert.equal(lib.validateFields(template.fields), null, template.title);
+});
+
+const emsFields = lib.DATASET_TEMPLATES.find((each) => each.id === 'ems-indicators').fields;
+const tenderFields = lib.DATASET_TEMPLATES.find((each) => each.id === 'tender').fields;
+const today = new Date(2026, 11, 24);
+
+test('年度欄位：各種寫法、依年分組、篩選', () => {
+  for (const text of ['115', '115年', '115年度', '民國115年', '2026', '115/3']) assert.equal(lib.parseYearText(text), '2026', text);
+  assert.equal(lib.parseYearText('15'), null);
+  assert.equal(lib.inferFieldType('年度', ['114', '115']), 'year');
+  assert.equal(lib.inferFieldType('件數', ['114', '115']), 'number');
+  const records = recordsOf([{ year: '2025', budget: 100 }, { year: '2026', budget: 50 }]);
+  assert.equal(lib.readCell(tenderFields[0], tenderFields, { year: '2026' }).text, '115 年');
+  const stats = lib.buildStats(tenderFields, records, config({ measure: 'budget', groupBy: 'year' }));
+  assert.deepEqual(stats.rows.map((row) => [row.label, row.total]), [['114 年', 100], ['115 年', 50]]);
+  assert.equal(lib.filterRecords(tenderFields, records, lib.EMPTY_FILTER, { start: '2026-03', end: '2026-05' }).length, 1);
+});
+
+test('期間選擇：近 12 個月、今年只到本月、自訂選反會對調', () => {
+  const resolve = (preset, custom = { start: '', end: '' }) => lib.resolveRange({ preset, custom }, today);
+  assert.deepEqual(resolve('last12'), { start: '2026-01', end: '2026-12' });
+  assert.deepEqual(lib.resolveRange({ preset: 'last12' }, new Date(2026, 2, 1)), { start: '2025-04', end: '2026-03' });
+  assert.deepEqual(lib.resolveRange({ preset: 'thisYear' }, new Date(2026, 2, 1)), { start: '2026-01', end: '2026-03' });
+  assert.deepEqual(resolve('lastYear'), { start: '2025-01', end: '2025-12' });
+  assert.deepEqual(resolve('year:2023'), { start: '2023-01', end: '2023-12' });
+  assert.deepEqual(resolve('custom', { start: '2026-05', end: '2026-02' }), { start: '2026-02', end: '2026-05' });
+  assert.equal(resolve('all'), null);
+});
+
+test('總表分欄：月、季、年、整段，頭尾不滿的註明月份', () => {
+  const labels = (range, unit) => lib.buildReportColumns(range, unit).map((column) => column.label);
+  assert.deepEqual(labels({ start: '2025-12', end: '2026-01' }, 'month'), ['114/12', '115/1']);
+  assert.deepEqual(labels({ start: '2026-02', end: '2026-07' }, 'quarter'), ['115 年第 1 季（2～3 月）', '115 年第 2 季', '115 年第 3 季（7 月）']);
+  assert.deepEqual(labels({ start: '2025-11', end: '2026-12' }, 'year'), ['114 年（11～12 月）', '115 年']);
+  assert.deepEqual(labels({ start: '2025-11', end: '2026-12' }, 'total'), []);
+});
+
+test('總表彙總：合計、平均、比率，並標出只記了幾個月', () => {
+  const fields = [...emsFields, { ...emsFields[2], id: 'avg', name: '平均到達分鐘', aggregation: 'average' }];
+  const records = recordsOf([
+    { month: '2026-01', stemi: 3, avg: 6 }, { month: '2026-02', stemi: 5, avg: 8 }, { month: '2026-04', stemi: 1 },
+  ]);
+  const report = lib.buildPeriodReport(fields, records, { start: '2026-01', end: '2026-06' }, 'quarter');
+  const rowOf = (id) => report.rows.find((row) => row.field.id === id);
+  assert.deepEqual(rowOf('stemi').cells.map((cell) => [cell.value, cell.recordedMonths]), [[8, 2], [1, 1]]);
+  assert.equal(rowOf('stemi').total.value, 9);
+  assert.deepEqual(rowOf('avg').cells.map((cell) => cell.value), [7, null]);
+  assert.equal(lib.missingMonthsNote(fields, rowOf('stemi').cells[0], report.columns[0]), '2/3 個月');
+  assert.equal(lib.missingMonthsNote(fields, rowOf('avg').cells[1], report.columns[1]), null);
+  const rate = lib.buildPeriodReport(rateFields, recordsOf([
+    { month: '2026-01', matched: 1, total: 1 }, { month: '2026-02', matched: 0, total: 9 },
+  ]), { start: '2026-01', end: '2026-03' }, 'quarter');
+  assert.equal(rate.rows.find((row) => row.field.id === 'rate').cells[0].value, 10);
+});
+
+test('總表填數字：有那個月就改、沒有就新建、重複的月份擋下', () => {
+  const records = recordsOf([{ month: '2026-01', stemi: 3 }]);
+  const writes = lib.planMonthWrites(emsFields, records, [
+    { month: '2026-01', fieldId: 'stemi', value: 4 },
+    { month: '2026-02', fieldId: 'stemi', value: 5 },
+    { month: '2026-02', fieldId: 'ekg', value: null },
+  ]);
+  assert.deepEqual(writes, [
+    { recordId: 'r0', isNew: false, values: { stemi: 4 } },
+    { recordId: 'month-2026-02', isNew: true, values: { stemi: 5, ekg: null, month: '2026-02' } },
+  ]);
+  // 那個 ID 的資料後來被改成別的月份：不能覆蓋它。
+  const moved = [{ ...records[0], id: 'month-2026-02' }];
+  assert.equal(lib.planMonthWrites(emsFields, moved, [{ month: '2026-02', fieldId: 'stemi', value: 1 }])[0].recordId, 'month-2026-02-2');
+  const doubled = recordsOf([{ month: '2026-01' }, { month: '2026-01' }]);
+  assert.throws(() => lib.planMonthWrites(emsFields, doubled, [{ month: '2026-01', fieldId: 'stemi', value: 1 }]), /有 2 筆資料/);
+});
+
+test('呈現方式：每月一筆的是總表，有分隊或標案的是清單', () => {
+  assert.equal(lib.suggestLayout(emsFields), 'report');
+  assert.equal(lib.suggestLayout(squadFields), 'list');
+  assert.equal(lib.suggestLayout(tenderFields), 'list');
+  assert.equal(lib.canEditReport(squadFields), false);
 });
 
 test('座標軸刻度整齊且涵蓋資料', () => {

@@ -1,9 +1,9 @@
 /** 數據表的名稱、分類、說明三個輸入框（建表與設定共用）。 */
-import { DATASET_LIMITS } from '../../config/datasets';
+import { DATASET_LAYOUTS, DATASET_LIMITS } from '../../config/datasets';
 import type { DatasetDraft } from '../../types/dataset';
 import { FieldLabel, INPUT_CLASS, TEXTAREA_CLASS } from '../ui';
 
-export type DatasetInfo = Pick<DatasetDraft, 'name' | 'group' | 'description'>;
+export type DatasetInfo = Pick<DatasetDraft, 'name' | 'group' | 'description' | 'layout' | 'pinned'>;
 
 export function DatasetInfoFields({
   info,
@@ -56,6 +56,29 @@ export function DatasetInfoFields({
           onChange={(event) => onChange({ ...info, description: event.target.value })}
         />
       </div>
+      <fieldset className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm text-slate-700 sm:col-span-2">
+        <legend className="mb-1 text-sm font-medium">呈現方式</legend>
+        {DATASET_LAYOUTS.map((option) => (
+          <label key={option.value} className="flex items-center gap-1.5">
+            <input
+              type="radio"
+              name="dataset-layout"
+              checked={info.layout === option.value}
+              onChange={() => onChange({ ...info, layout: option.value })}
+            />
+            {option.label}
+            <span className="text-xs text-slate-500">{option.hint}</span>
+          </label>
+        ))}
+        <label className="flex items-center gap-1.5">
+          <input
+            type="checkbox"
+            checked={info.pinned}
+            onChange={(event) => onChange({ ...info, pinned: event.target.checked })}
+          />
+          顯示在首頁
+        </label>
+      </fieldset>
     </div>
   );
 }

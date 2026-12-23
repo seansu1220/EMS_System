@@ -1,8 +1,9 @@
-/** 篩選列：年度、各個選項欄位、關鍵字。資料、統計、下載共用同一個篩選結果。 */
-import { ROC_YEAR_OFFSET } from '../../config/constants';
+/** 篩選列：期間、各個選項欄位、關鍵字。資料、統計、下載共用同一個篩選結果。 */
 import { EMPTY_FILTER, choiceFields, choicesOf, yearsInRecords } from '../../lib/datasetStats';
 import type { DatasetField, DatasetRecord, RecordFilter } from '../../types/dataset';
+import { primaryTimeField } from '../../lib/datasetValue';
 import { INPUT_BASE_CLASS } from '../ui';
+import { PeriodRangePicker } from './PeriodRangePicker';
 
 export function DatasetFilterBar({
   fields,
@@ -17,25 +18,17 @@ export function DatasetFilterBar({
   matchedCount: number;
   onChange: (filter: RecordFilter) => void;
 }) {
-  const years = yearsInRecords(fields, records);
-  const isFiltered = filter.searchText !== '' || filter.year !== '' || Object.values(filter.choices).some(Boolean);
+  const isFiltered = filter.searchText !== '' || filter.range.preset !== 'all' || Object.values(filter.choices).some(Boolean);
 
   return (
     <div className="flex flex-wrap items-center gap-2">
-      {years.length > 0 && (
-        <select
-          aria-label="年度"
-          className={INPUT_BASE_CLASS}
-          value={filter.year}
-          onChange={(event) => onChange({ ...filter, year: event.target.value })}
-        >
-          <option value="">全部年度</option>
-          {years.map((year) => (
-            <option key={year} value={year}>
-              {Number(year) - ROC_YEAR_OFFSET} 年
-            </option>
-          ))}
-        </select>
+      {primaryTimeField(fields) && (
+        <PeriodRangePicker
+          choice={filter.range}
+          years={yearsInRecords(fields, records)}
+          allowAll
+          onChange={(range) => onChange({ ...filter, range })}
+        />
       )}
       {choiceFields(fields).map((field) => (
         <select
@@ -69,7 +62,7 @@ export function DatasetFilterBar({
         <button
           type="button"
           className="rounded-lg px-2 py-1 text-sm text-slate-600 hover:bg-slate-100"
-          onClick={() => onChange(EMPTY_FILTER)}
+          onClick={() => onChange({ ...EMPTY_FILTER, range: { ...filter.range, preset: 'all' } })}
         >
           清除篩選
         </button>

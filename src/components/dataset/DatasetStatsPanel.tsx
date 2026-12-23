@@ -135,7 +135,7 @@ function StatsControls({
   const measure = measureField(fields, config);
   const groupable = groupableFields(fields);
   const usesTime = [config.groupBy, config.splitBy].some((id) =>
-    fields.some((field) => field.id === id && isTimeField(field)));
+    fields.some((field) => field.id === id && isTimeField(field) && field.type !== 'year'));
   const selectClass = INPUT_BASE_CLASS;
 
   return (

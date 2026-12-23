@@ -4,6 +4,39 @@
 
 ---
 
+## 2026-12-24　網頁 v1.49.0 數據直接顯示在首頁，每月數字可就地登錄，輸出可選月／季／年／自訂範圍
+
+### 問題描述
+v1.48 的數據紀錄要點進單張表才看得到內容，每月數字得一筆一筆用表單新增，篩選只能選年度。使用者要的是：
+標案（年度、經費、期程）與救護數據（OHCA 康復出院、STEMI 人數、處置件數）在首頁就看得清楚；可能只記某幾個月，但輸出要能選月、季、年或自訂範圍；要方便新增、方便看。
+
+### 根本原因
+- v1.48 把所有數據都當成「一筆一列」的清單。每月數字真正好讀、好填的形式是「一列一個項目、一欄一個月」。
+- 沒有「年度」這種欄位，也沒有記錄每個項目跨月時該合計還是平均。
+
+### 修改的檔案與內容
+- 新增 `src/lib/datasetReport.ts`：期間換算、總表彙總（只記部分月份時標出「2/3 個月」）、登錄內容整理成每月一筆。
+- 新增 `src/components/dataset/HomeDataSection.tsx`（首頁數據區）、`PeriodReportTable.tsx`（總表與格子登錄、貼上一整塊、加項目）、
+  `PeriodRangePicker.tsx`、`ReportUnitTabs.tsx`、`DatasetRecordDialog.tsx`；`src/pages/HomePage.tsx` 插入數據區。
+- `src/types/dataset.ts`、`src/config/datasets.ts`：`year` 欄位、`aggregation`、`layout`、`pinned`、期間與總表型別；新增「救護數據（每月）」「標案」範本，拿掉「每月件數」。
+- `src/lib/datasetValue.ts`、`datasetPaste.ts`、`datasetStats.ts`：年度解讀、期間篩選取代年度篩選。
+- `src/services/datasetService.ts`：`saveMonthWrites` 以交易寫入，舊表讀取時補預設值；`datasetExport.ts`：多張總表下載成多個分頁。
+- `src/hooks/useDatasets.ts`、`src/pages/DatasetDetailPage.tsx`（新增「總表」分頁）、`NewDatasetPage.tsx` 與 `src/components/dataset/` 其餘元件配合調整。
+- `scripts/dataset.test.mjs`：增為 21 項。安全規則沒有變動。
+- `docs/SPEC.md` v1.49.0（2.2、2.7、2.11、3、5）。
+
+### 開發中抓到並修正的錯誤
+- 新月份連續快速填好幾格時，後面的格子偶爾被資料庫拒絕、沒有存進去：前一格還在建立那個月，後一格又用「新建」去寫同一筆，規則視為竄改建立時間而擋下。
+  改成存檔排隊，寫入時以交易先確認該月是否已建立；沒存成功的格子標紅。
+
+### 驗證
+- `npm run test:dataset` 21 項全過、`npm run build` 成功。安全規則沒有改，未重跑 `test:rules`。
+- 在本機模擬資料庫實際操作一輪：範本建表、標案貼上、首頁登錄（Enter／Tab、看不懂的內容、貼上一整塊、加項目）、月／季／年／整段、自訂範圍、
+  下載 Excel、首頁新增與修改標案、手機寬度。另外測了新月份四格連打、兩個視窗同時填同一個新月份（三個月），都沒有掉資料或變成兩筆。
+  只用管理員帳號操作過畫面。
+
+---
+
 ## 2026-12-24　網頁 v1.48.0 新增「數據紀錄」：欄位自訂的數據表，統計圖表自動產生
 
 ### 問題描述

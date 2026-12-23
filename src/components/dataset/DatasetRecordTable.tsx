@@ -5,8 +5,6 @@ import {
   fieldTitle,
   formatFieldNumber,
   isNumericField,
-  isPercentField,
-  isRatioField,
   readCell,
   visibleFields,
 } from '../../lib/datasetValue';
@@ -20,6 +18,7 @@ export function DatasetRecordTable({
   selectedIds,
   onSelectedIdsChange,
   onEdit,
+  compact,
 }: {
   fields: readonly DatasetField[];
   /** 已經篩選過的資料。 */
@@ -28,10 +27,12 @@ export function DatasetRecordTable({
   selectedIds: ReadonlySet<string>;
   onSelectedIdsChange: (ids: Set<string>) => void;
   onEdit: (record: DatasetRecord) => void;
+  /** 首頁用的精簡版：只列前幾筆、前幾欄，不顯示合計。 */
+  compact?: { maxRows: number; maxFields: number };
 }) {
   const [sort, setSort] = useState<RecordSort | null>(null);
   const [shownCount, setShownCount] = useState<number>(DATASET_LIMITS.tablePageSize);
-  const columns = visibleFields(fields);
+  const columns = visibleFields(fields).slice(0, compact?.maxFields);
   const sorted = useMemo(() => sortRecords(fields, records, sort), [fields, records, sort]);
   const allSelected = records.length > 0 && records.every((record) => selectedIds.has(record.id));
 
@@ -87,7 +88,7 @@ export function DatasetRecordTable({
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
-            {sorted.slice(0, shownCount).map((record) => (
+            {sorted.slice(0, compact?.maxRows ?? shownCount).map((record) => (
               <tr key={record.id} className="cursor-pointer hover:bg-slate-50" onClick={() => onEdit(record)}>
                 {canSelect && (
                   <td className="px-3 py-2 text-center" onClick={(event) => event.stopPropagation()}>
@@ -130,7 +131,7 @@ export function DatasetRecordTable({
               </tr>
             ))}
           </tbody>
-          {records.length > 1 && columns.some(isNumericField) && (
+          {!compact && records.length > 1 && columns.some(isNumericField) && (
             <tfoot className="border-t border-slate-300 bg-slate-50 font-medium text-slate-700">
               <tr>
                 {canSelect && <td />}
@@ -145,7 +146,7 @@ export function DatasetRecordTable({
           )}
         </table>
       </div>
-      {sorted.length > shownCount && (
+      {!compact && sorted.length > shownCount && (
         <button
           type="button"
           className="w-full rounded-lg border border-slate-300 bg-white py-2 text-sm text-slate-600 hover:bg-slate-50"
@@ -158,9 +159,9 @@ export function DatasetRecordTable({
   );
 }
 
-/** 合計列的文字；直接填的百分比加總沒有意義，留空。 */
+/** 合計列的文字；設定成平均、最大、最小的數字加總沒有意義，留空。 */
 function totalText(field: DatasetField, fields: readonly DatasetField[], records: readonly DatasetRecord[]): string {
-  if (isPercentField(field) && !isRatioField(field)) return '';
+  if (field.type === 'number' && field.aggregation !== 'sum') return '';
   const total = aggregateRecords(records, field, 'sum', fields);
   return total === null ? '' : formatFieldNumber(field, total);
 }

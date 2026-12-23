@@ -5,7 +5,7 @@
 import { useState } from 'react';
 import { ROC_YEAR_OFFSET } from '../../config/constants';
 import { MONTH_INPUT_YEARS_BACK } from '../../config/datasets';
-import { formatPeriod, parseDateText, parseMonthText } from '../../lib/datasetValue';
+import { formatPeriod, parseDateText, parseMonthText, parseYearText } from '../../lib/datasetValue';
 import type { DatasetField } from '../../types/dataset';
 import { INPUT_CLASS } from '../ui';
 
@@ -26,6 +26,8 @@ export function DatasetValueInput({ id, field, value, onChange, choices }: Value
   switch (field.type) {
     case 'month':
       return <MonthInput id={id} value={value} onChange={onChange} />;
+    case 'year':
+      return <YearInput id={id} value={value} onChange={onChange} />;
     case 'date': {
       const parsed = parseDateText(value);
       return (
@@ -79,30 +81,48 @@ export function DatasetValueInput({ id, field, value, onChange, choices }: Value
   }
 }
 
-/** 民國年＋月份兩個下拉選單（瀏覽器內建的月份選擇器不支援民國年，部分瀏覽器也沒有）。 */
-function MonthInput({ id, value, onChange }: { id: string; value: string; onChange: (value: string) => void }) {
+/** 年度選單的西元年（新到舊，含明年）；目前的值不在裡面時補上。 */
+function yearOptions(current: string): string[] {
   const thisYear = new Date().getFullYear();
+  const recent = Array.from({ length: MONTH_INPUT_YEARS_BACK + 2 }, (_unused, index) => String(thisYear + 1 - index));
+  return current === '' || recent.includes(current) ? recent : [...recent, current];
+}
+
+function YearInput({ id, value, onChange }: { id: string; value: string; onChange: (value: string) => void }) {
+  const year = parseYearText(value) ?? '';
+  return (
+    <select id={id} className={INPUT_CLASS} value={year} onChange={(event) => onChange(event.target.value)}>
+      <option value="">（不填）</option>
+      {yearOptions(year).map((each) => (
+        <option key={each} value={each}>
+          {Number(each) - ROC_YEAR_OFFSET} 年
+        </option>
+      ))}
+    </select>
+  );
+}
+
+/** 民國年＋月份兩個下拉選單（瀏覽器內建的月份選擇器不支援民國年，部分瀏覽器也沒有）。 */
+export function MonthInput({ id, value, onChange }: { id: string; value: string; onChange: (value: string) => void }) {
   const parsed = parseMonthText(value);
   // 月份還沒選時，先記住選到的年。
-  const [pendingYear, setPendingYear] = useState(String(thisYear));
+  const [pendingYear, setPendingYear] = useState(() => String(new Date().getFullYear()));
   const year = parsed?.slice(0, 4) ?? pendingYear;
   const month = parsed?.slice(5) ?? '';
-  const recentYears = Array.from({ length: MONTH_INPUT_YEARS_BACK + 2 }, (_unused, index) => String(thisYear + 1 - index));
-  const years = recentYears.includes(year) ? recentYears : [...recentYears, year];
 
   return (
     <div className="flex gap-2">
       <select
         id={id}
         aria-label="民國年"
-        className={INPUT_CLASS}
+        className={`${INPUT_CLASS} bg-white text-slate-800`}
         value={year}
         onChange={(event) => {
           setPendingYear(event.target.value);
           if (month) onChange(`${event.target.value}-${month}`);
         }}
       >
-        {years.map((each) => (
+        {yearOptions(year).map((each) => (
           <option key={each} value={each}>
             {Number(each) - ROC_YEAR_OFFSET} 年
           </option>
@@ -110,7 +130,7 @@ function MonthInput({ id, value, onChange }: { id: string; value: string; onChan
       </select>
       <select
         aria-label="月"
-        className={INPUT_CLASS}
+        className={`${INPUT_CLASS} bg-white text-slate-800`}
         value={month}
         onChange={(event) => {
           setPendingYear(year);

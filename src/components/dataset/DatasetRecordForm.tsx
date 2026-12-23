@@ -1,6 +1,6 @@
 /** 新增或修改一筆資料的表單，欄位依數據表的設定自動產生。 */
 import { useState, type FormEvent } from 'react';
-import { cellToInputText, fieldTitle, isTimeField, parseCellText, visibleFields } from '../../lib/datasetValue';
+import { cellToInputText, fieldTitle, isTimeField, parseCellText, primaryTimeField, visibleFields } from '../../lib/datasetValue';
 import { choicesOf } from '../../lib/datasetStats';
 import type { DatasetField, DatasetRecord, RecordValues } from '../../types/dataset';
 import { Button, ErrorBanner, FieldLabel } from '../ui';
@@ -15,11 +15,13 @@ function todayKey(): string {
 }
 
 function initialDrafts(fields: readonly DatasetField[], record: DatasetRecord | null): Drafts {
+  // 只有主要時間欄位帶入現在；標案的開始日、結束日這類欄位要自己填。
+  const timeFieldId = primaryTimeField(fields)?.id;
+  const nowLength = { year: 4, month: 7, date: 10 } as Record<string, number>;
   return Object.fromEntries(
     fields.map((field) => {
       if (record) return [field.id, cellToInputText(field, record.values)];
-      if (field.type === 'date') return [field.id, todayKey()];
-      return [field.id, field.type === 'month' ? todayKey().slice(0, 7) : ''];
+      return [field.id, field.id === timeFieldId ? todayKey().slice(0, nowLength[field.type]) : ''];
     }),
   );
 }
@@ -78,7 +80,7 @@ export function DatasetRecordForm({
           Object.fromEntries(
             inputs.map((field) => [
               field.id,
-              isTimeField(field) || field.type === 'select' ? previous[field.id] ?? '' : '',
+              field.id === primaryTimeField(inputs)?.id || field.type === 'select' ? previous[field.id] ?? '' : '',
             ]),
           ));
         setNotice('已新增，可以繼續輸入下一筆。');

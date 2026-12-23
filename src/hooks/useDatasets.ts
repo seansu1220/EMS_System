@@ -22,6 +22,30 @@ export function useDatasets(): UseDatasetsResult {
   return state;
 }
 
+/**
+ * 同時訂閱好幾張表的資料（首頁用）。
+ * @returns 數據表 ID → 資料；還沒讀到的表沒有那個鍵
+ */
+export function useRecordsByDataset(datasetIds: readonly string[]): {
+  recordsById: Record<string, DatasetRecord[]>;
+  error: string | null;
+} {
+  const [recordsById, setRecordsById] = useState<Record<string, DatasetRecord[]>>({});
+  const [error, setError] = useState<string | null>(null);
+  // 用排序後的字串當依賴：清單內容沒變就不重新訂閱（重訂一次就重讀一次）。
+  const idsKey = [...datasetIds].sort().join(',');
+  useEffect(() => {
+    const stops = idsKey.split(',').filter(Boolean).map((datasetId) =>
+      subscribeDatasetRecords(
+        datasetId,
+        (records) => setRecordsById((previous) => ({ ...previous, [datasetId]: records })),
+        (failure) => setError(failure.message),
+      ));
+    return () => stops.forEach((stop) => stop());
+  }, [idsKey]);
+  return { recordsById, error };
+}
+
 interface UseDatasetResult {
   /** 讀取中或不存在為 null（用 loading 區分）。 */
   dataset: Dataset | null;

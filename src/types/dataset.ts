@@ -8,10 +8,10 @@
 
 /**
  * 欄位種類。
- * - number 數字、text 文字、date 日期、month 月份、select 選項、boolean 是／否
+ * - number 數字、text 文字、date 日期、month 月份、year 年度、select 選項、boolean 是／否
  * - computed 自動計算：由同一筆的兩個數字欄位算出來，不存進資料庫
  */
-export type DatasetFieldType = 'number' | 'text' | 'date' | 'month' | 'select' | 'boolean' | 'computed';
+export type DatasetFieldType = 'number' | 'text' | 'date' | 'month' | 'year' | 'select' | 'boolean' | 'computed';
 
 /** 自動計算的算法：百分比（A÷B×100%）、相除、相加、相減。 */
 export type ComputedOperation = 'percent' | 'divide' | 'add' | 'subtract';
@@ -35,12 +35,14 @@ export interface DatasetField {
   options: string[];
   /** 算法，只有 computed 有值，其他為 null。 */
   formula: ComputedFormula | null;
+  /** 好幾個月合成一季、一年時怎麼算；只有數字會用到（自動計算的比率固定先合計再相除）。 */
+  aggregation: StatsAggregation;
   /** 已移除：畫面不顯示，但資料還在，可以恢復。 */
   hidden: boolean;
 }
 
 /**
- * 一格的內容。月份存 `YYYY-MM`、日期存 `YYYY-MM-DD`（西元），畫面再換成民國。
+ * 一格的內容。年度存 `YYYY`、月份存 `YYYY-MM`、日期存 `YYYY-MM-DD`（西元），畫面再換成民國。
  * 看不懂的內容（例如數字欄貼進「約 30」）照原文字存，畫面標色、統計略過。
  */
 export type CellValue = string | number | boolean | null;
@@ -63,6 +65,13 @@ export interface DatasetRecord {
 export type StatsAggregation = 'sum' | 'average' | 'max' | 'min';
 export type StatsTimeUnit = 'month' | 'quarter' | 'year';
 
+/**
+ * 呈現方式，決定打開時先看哪個分頁、首頁怎麼顯示：
+ * - report 總表：一列一個指標、一欄一期，適合每月登錄的數字
+ * - list 清單：一筆一列，適合標案、活動這類各自獨立的資料
+ */
+export type DatasetLayout = 'report' | 'list';
+
 /** 統計方式：看什麼、怎麼算、依什麼分。 */
 export interface StatsConfig {
   /** 要統計的欄位 ID；`count`（見 STATS_COUNT_MEASURE）＝資料筆數。 */
@@ -82,6 +91,9 @@ export interface Dataset {
   /** 分類（自由填寫，總覽頁依此分組）；沒有為空字串。 */
   group: string;
   description: string;
+  layout: DatasetLayout;
+  /** 是否顯示在首頁。 */
+  pinned: boolean;
   fields: DatasetField[];
   /** 封存：總覽頁預設不顯示，資料都還在。 */
   archived: boolean;
@@ -100,6 +112,8 @@ export interface DatasetDraft {
   name: string;
   group: string;
   description: string;
+  layout: DatasetLayout;
+  pinned: boolean;
   fields: DatasetField[];
 }
 
@@ -109,14 +123,77 @@ export interface DatasetTemplate {
   title: string;
   /** 什麼情況用這個範本（給人看的一句話）。 */
   usage: string;
+  /** 帶入的表名；空字串＝請使用者自己取。 */
+  defaultName: string;
+  layout: DatasetLayout;
   fields: DatasetField[];
+}
+
+/** 一段期間，起訖都含，西元 `YYYY-MM`。 */
+export interface PeriodRange {
+  start: string;
+  end: string;
+}
+
+/** 期間選單選到的項目：`all`、`last12`、`thisYear`、`lastYear`、`year:YYYY` 或 `custom`。 */
+export interface RangeChoice {
+  preset: string;
+  /** preset 為 custom 時的起訖月。 */
+  custom: PeriodRange;
+}
+
+/** 總表一欄的長度；total＝不分期，只看整段。 */
+export type ReportUnit = StatsTimeUnit | 'total';
+
+export interface ReportColumn {
+  key: string;
+  label: string;
+  /** 這一欄實際涵蓋的月份（已經切掉範圍外的）。 */
+  range: PeriodRange;
+  /** 涵蓋幾個月。 */
+  monthCount: number;
+}
+
+export interface ReportCell {
+  value: number | null;
+  /** 涵蓋的月份裡有幾個月真的有記這個指標。 */
+  recordedMonths: number;
+}
+
+export interface ReportRow {
+  field: DatasetField;
+  cells: ReportCell[];
+  total: ReportCell;
+}
+
+export interface PeriodReport {
+  columns: ReportColumn[];
+  /** 整段期間（合計那一欄）。 */
+  whole: ReportColumn;
+  rows: ReportRow[];
+}
+
+/** 總表裡改了哪一格。 */
+export interface ReportEdit {
+  /** `YYYY-MM`。 */
+  month: string;
+  fieldId: string;
+  value: CellValue;
+}
+
+/** 一個月份要寫進資料庫的內容。 */
+export interface MonthWrite {
+  /** 要寫的文件 ID；新月份的 ID 由月份決定。 */
+  recordId: string;
+  /** 畫面上還沒有這個月。寫入當下仍要確認一次，可能剛被別人（或上一格）建好。 */
+  isNew: boolean;
+  values: RecordValues;
 }
 
 /** 資料篩選條件（表格、統計、下載共用）。 */
 export interface RecordFilter {
   searchText: string;
-  /** 西元年（字串）；空字串＝全部。 */
-  year: string;
+  range: RangeChoice;
   /** 欄位 ID → 選定的內容；空字串或沒有＝全部。 */
   choices: Record<string, string>;
 }

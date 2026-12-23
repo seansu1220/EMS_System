@@ -1,5 +1,5 @@
 /**
- * 首頁：上方近期提醒卡 + 下方業務列表。
+ * 首頁：上方近期提醒卡 + 中間數據（總表、清單）+ 下方業務列表。
  * 業務列表提供屬性頁籤篩選、顯示已完成開關、關鍵字搜尋。
  * 篩選/排序邏輯以 useTasks（已排序）與純函式為主，本頁僅組合顯示。
  */
@@ -12,6 +12,7 @@ import type { Task } from '../types/task';
 import { isDone, isOverdue, sortProgressEntries } from '../lib/taskLogic';
 import { describeRecurrence } from '../lib/recurrence';
 import { ReminderPanel } from '../components/ReminderPanel';
+import { HomeDataSection } from '../components/dataset/HomeDataSection';
 import { Badge, Button, Card, CenteredSpinner, ErrorBanner, INPUT_CLASS } from '../components/ui';
 
 /** 特殊頁籤值：顯示全部屬性。 */
@@ -52,6 +53,8 @@ export function HomePage() {
   return (
     <div className="space-y-6">
       <ReminderPanel tasks={tasks} categories={categories} workdayCalendar={workdayCalendar} />
+
+      <HomeDataSection />
 
       <Card>
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">

@@ -35,6 +35,16 @@ function toWesternYear(year: number): number | null {
   return null;
 }
 
+/** 文字 → `YYYY`。接受 115、115年、115年度、2026；填了月份或日期時取到年。 */
+export function parseYearText(text: string): string | null {
+  const matched = /^(?:民國)?\s*(\d{2,4})\s*(?:年度?)?$/.exec(normalizeText(text));
+  if (matched) {
+    const year = toWesternYear(Number(matched[1]));
+    return year === null ? null : String(year);
+  }
+  return (parseMonthText(text) ?? parseDateText(text))?.slice(0, 4) ?? null;
+}
+
 /** 文字 → 數字；接受千分位、全形、結尾的 % 或指定單位。看不懂回傳 null。 */
 export function parseNumberText(text: string, unit = ''): number | null {
   let normalized = normalizeText(text).replace(/,/g, '');
@@ -99,6 +109,7 @@ export function parseCellText(
     number: () => parseNumberText(trimmed, field.unit),
     // 月份欄貼進完整日期時取到月；日期欄不反過來猜是幾號。
     month: () => parseMonthText(trimmed) ?? parseDateText(trimmed)?.slice(0, 7) ?? null,
+    year: () => parseYearText(trimmed),
     date: () => parseDateText(trimmed),
     boolean: () => parseBooleanText(trimmed),
     select: () => trimmed,
@@ -114,10 +125,11 @@ export function formatNumber(value: number, maxDigits: number = NUMBER_DIGITS.ra
   return value.toLocaleString('zh-TW', { maximumFractionDigits: maxDigits, minimumFractionDigits: minDigits });
 }
 
-/** `2026-09` → `115 年 9 月`；`2026-09-01` → `115/09/01`。 */
+/** `2026` → `115 年`；`2026-09` → `115 年 9 月`；`2026-09-01` → `115/09/01`。 */
 export function formatPeriod(value: string): string {
   const [year, month, day] = value.split('-');
   const rocYear = Number(year) - ROC_YEAR_OFFSET;
+  if (month === undefined) return `${rocYear} 年`;
   return day === undefined ? `${rocYear} 年 ${Number(month)} 月` : `${rocYear}/${month}/${day}`;
 }
 
@@ -139,7 +151,7 @@ export function isNumericField(field: DatasetField): boolean {
 }
 
 export function isTimeField(field: DatasetField): boolean {
-  return field.type === 'date' || field.type === 'month';
+  return field.type === 'date' || field.type === 'month' || field.type === 'year';
 }
 
 /** 數字欄位的顯示文字（百分比補 %，其餘單位寫在欄名旁）。 */
@@ -236,7 +248,7 @@ export function visibleFields(fields: readonly DatasetField[]): DatasetField[] {
   return fields.filter((field) => !field.hidden);
 }
 
-/** 主要時間欄位：第一個日期或月份欄位；沒有為 null。 */
+/** 主要時間欄位：第一個年度、月份或日期欄位；沒有為 null。 */
 export function primaryTimeField(fields: readonly DatasetField[]): DatasetField | null {
   return visibleFields(fields).find(isTimeField) ?? null;
 }
@@ -250,6 +262,7 @@ export function createField(type: DatasetFieldType = 'number', name = ''): Datas
     unit: '',
     options: [],
     formula: type === 'computed' ? { operation: 'percent', leftFieldId: '', rightFieldId: '' } : null,
+    aggregation: 'sum',
     hidden: false,
   };
 }

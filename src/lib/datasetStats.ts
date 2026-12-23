@@ -8,15 +8,16 @@ import {
   BLANK_GROUP,
   DATASET_CHART,
   DATASET_LIMITS,
-  PERCENT_UNIT,
   STATS_AGGREGATIONS,
   STATS_COUNT_MEASURE,
   STATS_TIME_UNITS,
 } from '../config/datasets';
 import { ROC_YEAR_OFFSET } from '../config/constants';
 import type {
+  CellValue,
   DatasetField,
   DatasetRecord,
+  PeriodRange,
   RecordFilter,
   StatsAggregation,
   StatsConfig,
@@ -40,7 +41,12 @@ import {
   visibleFields,
 } from './datasetValue';
 
-export const EMPTY_FILTER: RecordFilter = { searchText: '', year: '', choices: {} };
+/** 不限期間、沒有任何條件的篩選。 */
+export const EMPTY_FILTER: RecordFilter = {
+  searchText: '',
+  range: { preset: 'all', custom: { start: '', end: '' } },
+  choices: {},
+};
 
 /** 可以用下拉選單篩選的欄位。 */
 export function choiceFields(fields: readonly DatasetField[]): DatasetField[] {
@@ -54,6 +60,15 @@ export function choicesOf(field: DatasetField, records: readonly DatasetRecord[]
   return [...new Set([...field.options, ...inData])];
 }
 
+/** 時間值是否落在期間內；只有年度的，那一年有任何一個月在範圍內就算。 */
+export function isInRange(value: CellValue, range: PeriodRange): boolean {
+  if (typeof value !== 'string') return false;
+  const isYearOnly = value.length === 4;
+  const first = isYearOnly ? `${value}-01` : value.slice(0, 7);
+  const last = isYearOnly ? `${value}-12` : first;
+  return first <= range.end && last >= range.start;
+}
+
 /** 資料裡出現過的西元年（新到舊）。 */
 export function yearsInRecords(fields: readonly DatasetField[], records: readonly DatasetRecord[]): string[] {
   const timeField = primaryTimeField(fields);
@@ -65,20 +80,19 @@ export function yearsInRecords(fields: readonly DatasetField[], records: readonl
   return [...new Set(years)].sort().reverse();
 }
 
+/** @param range 由 filter.range 換算好的期間（見 datasetReport.resolveRange）；null＝不限 */
 export function filterRecords(
   fields: readonly DatasetField[],
   records: readonly DatasetRecord[],
-  filter: RecordFilter,
+  filter: Pick<RecordFilter, 'searchText' | 'choices'>,
+  range: PeriodRange | null,
 ): DatasetRecord[] {
   const shown = visibleFields(fields);
   const timeField = primaryTimeField(fields);
   const keyword = filter.searchText.trim().toLowerCase();
   const selected = choiceFields(fields).filter((field) => filter.choices[field.id]);
   return records.filter((record) => {
-    if (filter.year && timeField) {
-      const value = readCell(timeField, fields, record.values).value;
-      if (typeof value !== 'string' || !value.startsWith(filter.year)) return false;
-    }
+    if (range && timeField && !isInRange(readCell(timeField, fields, record.values).value, range)) return false;
     if (selected.some((field) => readCell(field, fields, record.values).text !== filter.choices[field.id])) {
       return false;
     }
@@ -152,8 +166,13 @@ export function aggregateRecords(
   }
 }
 
+/** 只記到年度的欄位分不出月與季，一律每年一組。 */
+export function effectiveTimeUnit(field: DatasetField, unit: StatsTimeUnit): StatsTimeUnit {
+  return field.type === 'year' ? 'year' : unit;
+}
+
 /** 時間值（`YYYY-MM…`）→ 期別序號，供連續補期使用。 */
-function periodIndex(value: string, unit: StatsTimeUnit): number {
+export function periodIndex(value: string, unit: StatsTimeUnit): number {
   const year = Number(value.slice(0, 4));
   const month = Number(value.slice(5, 7));
   if (unit === 'year') return year;
@@ -161,7 +180,7 @@ function periodIndex(value: string, unit: StatsTimeUnit): number {
 }
 
 /** 期別序號 → 顯示文字。 */
-function periodLabels(index: number, unit: StatsTimeUnit): { label: string; shortLabel: string } {
+export function periodLabels(index: number, unit: StatsTimeUnit): { label: string; shortLabel: string } {
   if (unit === 'year') {
     const label = `${index - ROC_YEAR_OFFSET} 年`;
     return { label, shortLabel: label };
@@ -185,10 +204,11 @@ interface RecordGroup {
 /** 依時間分組，由舊到新；中間沒資料的期別補成空的，圖上才看得出斷掉。 */
 function groupByTime(
   field: DatasetField,
-  unit: StatsTimeUnit,
+  requestedUnit: StatsTimeUnit,
   fields: readonly DatasetField[],
   records: readonly DatasetRecord[],
 ): RecordGroup[] {
+  const unit = effectiveTimeUnit(field, requestedUnit);
   const byIndex = new Map<number, DatasetRecord[]>();
   const blanks: DatasetRecord[] = [];
   for (const record of records) {
@@ -262,9 +282,9 @@ export function measureField(fields: readonly DatasetField[], config: StatsConfi
   return fields.find((field) => field.id === config.measure) ?? null;
 }
 
-/** 某個數字欄位預設怎麼彙總：百分比用平均，其餘用合計。 */
+/** 某個欄位預設怎麼彙總：數字依欄位設定，資料筆數與自動計算用合計。 */
 export function defaultAggregation(field: DatasetField | null): StatsAggregation {
-  return field !== null && field.type === 'number' && field.unit === PERCENT_UNIT ? 'average' : 'sum';
+  return field?.type === 'number' ? field.aggregation : 'sum';
 }
 
 /** 依欄位猜一個有用的統計方式；沒有可以分組的欄位時回傳 null。 */
@@ -360,7 +380,7 @@ export function describeStats(fields: readonly DatasetField[], config: StatsConf
     ? ''
     : STATS_AGGREGATIONS.find((each) => each.value === config.aggregation)?.label ?? '';
   const unitLabel = groupField && isTimeField(groupField)
-    ? `（${STATS_TIME_UNITS.find((each) => each.value === config.timeUnit)?.label ?? ''}）`
+    ? `（${STATS_TIME_UNITS.find((each) => each.value === effectiveTimeUnit(groupField, config.timeUnit))?.label ?? ''}）`
     : '';
   const split = config.splitBy ? `，再分${nameOf(config.splitBy)}` : '';
   return `${measure ? fieldTitle(measure) : '資料筆數'}${aggregationLabel}，依${nameOf(config.groupBy)}${unitLabel}${split}`;

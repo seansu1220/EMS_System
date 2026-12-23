@@ -12,17 +12,28 @@ import {
   onSnapshot,
   orderBy,
   query,
+  runTransaction,
   serverTimestamp,
   updateDoc,
   writeBatch,
   type DocumentData,
   type DocumentSnapshot,
+  type FirestoreError,
 } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { COLLECTIONS } from '../config/constants';
-import { DATASET_LIMITS } from '../config/datasets';
+import { DATASET_LIMITS, PERCENT_UNIT } from '../config/datasets';
 import type { AppUser } from '../types/user';
-import type { Dataset, DatasetDraft, DatasetField, DatasetRecord, RecordValues, StatsConfig } from '../types/dataset';
+import { suggestLayout } from '../lib/datasetReport';
+import type {
+  Dataset,
+  DatasetDraft,
+  DatasetField,
+  DatasetRecord,
+  MonthWrite,
+  RecordValues,
+  StatsConfig,
+} from '../types/dataset';
 
 /** Firestore Timestamp / 字串 → ISO 字串。 */
 function toIso(value: unknown): string {
@@ -46,17 +57,23 @@ function mapFields(raw: unknown): DatasetField[] {
     unit: field.unit ?? '',
     options: field.options ?? [],
     formula: field.formula ?? null,
+    // v1.48 的表沒有這個設定，照當時的預設：百分比算平均、其餘合計。
+    aggregation: field.aggregation ?? (field.unit === PERCENT_UNIT ? 'average' : 'sum'),
     hidden: field.hidden ?? false,
   }));
 }
 
 function mapDataset(id: string, data: DocumentData): Dataset {
+  const fields = mapFields(data.fields);
   return {
     id,
     name: data.name ?? '',
     group: data.group ?? '',
     description: data.description ?? '',
-    fields: mapFields(data.fields),
+    fields,
+    // v1.48 建的表沒有這兩個設定：呈現方式依欄位猜，並且顯示在首頁。
+    layout: data.layout ?? suggestLayout(fields),
+    pinned: data.pinned !== false,
     archived: data.archived === true,
     defaultStats: (data.defaultStats as StatsConfig | null | undefined) ?? null,
     ownerUid: data.ownerUid ?? '',
@@ -235,6 +252,59 @@ export async function updateDatasetRecord(
     await batch.commit();
   } catch (error) {
     throw serviceError('修改資料', 'updateDatasetRecord', error);
+  }
+}
+
+/** 在一次交易裡寫入一批月份：寫之前先看新月份是不是已經有人建好，有就改成只更新填到的格子。 */
+async function commitMonthWrites(datasetId: string, writes: readonly MonthWrite[], user: AppUser): Promise<void> {
+  const targets = writes.map((write) => ({ ...write, ref: doc(recordsRef(datasetId), write.recordId) }));
+  await runTransaction(db, async (transaction) => {
+    const createdMeanwhile = await Promise.all(
+      targets.map(async ({ isNew, ref }) => isNew && (await transaction.get(ref)).exists()),
+    );
+    const stamp = { updatedByName: user.displayName, updatedAt: serverTimestamp() };
+    targets.forEach(({ isNew, ref, values }, index) => {
+      if (isNew && !createdMeanwhile[index]) {
+        transaction.set(ref, {
+          values,
+          rowOrder: 0,
+          createdBy: user.uid,
+          createdByName: user.displayName,
+          createdAt: serverTimestamp(),
+          ...stamp,
+        });
+      } else {
+        const changes = Object.fromEntries(Object.entries(values).map(([id, value]) => [`values.${id}`, value]));
+        transaction.update(ref, { ...changes, ...stamp });
+      }
+    });
+    transaction.update(datasetRef(datasetId), recordTouch(user));
+  });
+}
+
+/**
+ * 寫入總表裡填的數字，每個月份一筆：已有的只改填到的那幾格，沒有的新建。
+ * 只更新有改的格子，兩個人同時填同一個月的不同指標不會互相蓋掉。
+ */
+export async function saveMonthWrites(
+  datasetId: string,
+  writes: readonly MonthWrite[],
+  user: AppUser,
+): Promise<void> {
+  try {
+    for (let start = 0; start < writes.length; start += DATASET_LIMITS.writeBatchSize) {
+      const chunk = writes.slice(start, start + DATASET_LIMITS.writeBatchSize);
+      try {
+        await commitMonthWrites(datasetId, chunk, user);
+      } catch (error) {
+        // 確認完到寫入之間剛好被別人建好那個月，規則會當成竄改建立者而拒絕；重來一次就會走更新。
+        const mayHaveRaced = (error as FirestoreError).code === 'permission-denied' && chunk.some(({ isNew }) => isNew);
+        if (!mayHaveRaced) throw error;
+        await commitMonthWrites(datasetId, chunk, user);
+      }
+    }
+  } catch (error) {
+    throw serviceError('儲存數字', 'saveMonthWrites', error);
   }
 }
 

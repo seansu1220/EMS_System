@@ -1,6 +1,7 @@
 # 救護科業務管理系統 規格書（SPEC）
 
-> 版本：v1.48.0　建立日期：2026-07-22　最後更新：2026-12-24
+> 版本：v1.49.0　建立日期：2026-07-22　最後更新：2026-12-24
+> v1.49.0：**數據直接顯示在首頁**（使用者 2026-12-24 指定：標案的年度、經費、期程與 OHCA 康復出院、STEMI 人數、處置件數要在首頁就看得清楚，可能只記某幾個月，輸出要能選月、季、年或自訂範圍，要方便新增跟方便看）——每月數字以「總表」呈現（一列一項目、一欄一期），首頁直接在格子裡登錄、加項目、切月／季／年／整段、選期間、下載 Excel；標案以「清單」呈現，首頁直接新增與修改；新增「年度」欄位、「救護數據（每月）」與「標案」範本（見 2.2、2.11、3）。安全規則不變
 > v1.48.0：新增**數據紀錄** `/records`（使用者 2026-12-24 指定：要有地方記各種形式不同的數據，能靈活增減、查看使用）——一種數據開一張表，欄位自訂、隨時增減；可直接貼上 Excel 建表；統計與圖表依欄位自動產生；新增 `datasets` 集合與安全規則（見 2.11、3）。手機版導覽列改成獨立一列
 > v1.47.0：PDF 工作區**可以直接放 Word、Excel、文字檔與各種圖片**（使用者 2026-12-10 指定）——.docx、.xlsx／.xlsm／.xls／.ods／.csv、.txt、WebP／GIF／BMP／AVIF／TIFF、iPhone 的 HEIC，加入時**在瀏覽器內**轉成 PDF 頁面（依原檔紙張排版、一頁一頁畫成圖片，文字不能選取），之後跟 PDF 一樣可以排序、塗黑、合併下載；檔案仍不上傳、沒有資料庫或安全規則異動。.doc、PowerPoint 等收不了的會說明怎麼先轉（見 2.10）
 > v1.46.1：解鎖頁**拿掉紅字結案期限**（頁首與提醒對話框，使用者 2026-12-03：不需要）；分隊未結案提醒寫出**什麼時候查詢的結果**與件數（見 2.8）
@@ -205,6 +206,12 @@ v1.34 起與解鎖專用一樣**只進得去 `/unlock`、`/triage-tags`、`/tool
   獨立區段排在有期限項目之後，灰色「未定期限」標籤區隔（避免被遺忘）。（v1.4 起）
 - 已完成業務、已勾掉的待辦、無期限的待辦事項不進提醒。
 
+**中間：數據區**（v1.49 起，`HomeDataSection`，內容見 2.11）
+- 列出設定為「顯示在首頁」且未封存的數據表，總表在前、清單在後；一張都沒有時顯示「新增數據表」的入口。
+- 上方一組期間選單（預設近 12 個月）、月／季／年／整段切換與「下載 Excel」，對首頁所有總表一起生效；下載時一張表一個分頁。
+- 總表卡片按「登錄數字」就地填寫；清單卡片顯示最新 6 筆、前 7 個欄位（`homeListRows`、`homeListFields`），
+  「＋ 新增」與點一列修改都用對話框，不離開首頁。清單不受上方期間影響。
+
 **下方：業務列表**
 - 屬性頁籤：「全部」+ 各屬性（依 sortOrder 排序），點選切換篩選。
 - 「顯示已完成」開關（預設隱藏已完成）。
@@ -341,7 +348,7 @@ v1.34 起與解鎖專用一樣**只進得去 `/unlock`、`/triage-tags`、`/tool
 | `/templates` | 待辦公版管理 | 需登入且已核准 |
 | `/records` | **數據紀錄**總覽（v1.48，見 2.11） | 需登入且已核准 |
 | `/records/new` | 新增數據表（貼上 Excel 或選範本） | 同上 |
-| `/records/:datasetId` | 單張數據表：資料／統計圖表（`?tab=stats`）／欄位設定（`?tab=settings`） | 同上（刪除資料與整張表僅管理員） |
+| `/records/:datasetId` | 單張數據表：總表（`?tab=report`，v1.49）／資料／統計圖表（`?tab=stats`）／欄位設定（`?tab=settings`） | 同上（刪除資料與整張表僅管理員） |
 | `/holidays` | （v1.12.2 起併入屬性管理）自動導向 `/categories` | 同上 |
 | `/unlock` | **解鎖工單**（提出申請、查看結果）；管理員多「比對與匯出」分頁（`#revision` 直接開，v1.38） | 需登入且已核准（**三種角色都可以**） |
 | `/triage-tags` | **測試用傷票領取**（v1.21，輸入張數 → 下載 PDF） | 需登入且已核准（**三種角色都可以**） |
@@ -743,9 +750,15 @@ Excel 讀檔 `lib/pdfConvertSheetRead.ts`／整理成表格的純函式 `lib/pdf
 - **貼上 Excel**：略過最上面的大標題（只有一格有字的列）、空白欄列與「合計／總計／小計」列（留著會讓統計變兩倍）；
   欄位種類依內容猜，九成以上符合就算（`TYPE_INFERENCE_MIN_RATIO`），少數看不懂的照原文保留。
   案號、`001` 這種轉成數字會失真的一律當文字。`件數（件）` 自動拆成名稱與單位。
-- **範本**（`DATASET_TEMPLATES`）：每月件數、每月達成率、各分隊每月數據、事件／活動紀錄、自己設定欄位。
+- **範本**（`DATASET_TEMPLATES`）：救護數據（每月）（OHCA 康復出院、STEMI 人數、12 導程心電圖，v1.49）、
+  標案（年度、標案名稱、經費、開始日、結束日、進度、廠商、備註，v1.49）、每月達成率、各分隊每月數據、事件／活動紀錄、自己設定欄位。
 
-**欄位種類**：數字（可設單位）、月份、日期、選項、文字、是／否、**自動計算**（用兩個數字欄位算百分比、相除、相加、相減，不存進資料庫）。
+**呈現方式**（`layout`，v1.49）：建表時依欄位猜，之後可在欄位設定改。
+- **總表**：每月登錄的數字。一列一個項目、一欄一期，最右是「整段期間」。
+- **清單**：標案、活動這類，一筆一列。
+- 「顯示在首頁」（`pinned`）預設開啟；貼上建表超過 300 筆時預設不開（首頁每次打開都要讀一遍）。
+
+**欄位種類**：數字（可設單位、各月數字怎麼合併）、月份、年度（v1.49）、日期、選項、文字、是／否、**自動計算**（用兩個數字欄位算百分比、相除、相加、相減，不存進資料庫）。
 
 **增減欄位不影響已記的資料**：
 - 每筆資料以「欄位 ID → 值」存放，改名、換順序都不動資料。
@@ -753,14 +766,29 @@ Excel 讀檔 `lib/pdfConvertSheetRead.ts`／整理成表格的純函式 `lib/pdf
 - 換種類時不轉換舊資料，**讀取時才依目前種類解讀**（`readCell`）；看不懂的內容照原文顯示、標黃色、不列入統計。
 - 選項欄輸入清單沒有的內容也可以，資料裡出現過的會自動列進選單。
 
-**單張表 `/records/:id`** 三個分頁，資料與統計共用同一組篩選（年度、各選項欄位、關鍵字）：
+**總表**（首頁與 `?tab=report` 共用 `PeriodReportTable`，v1.49）：
+- 可看月、季、年、整段。數字欄依欄位設定合併（合計／平均／最大／最小，百分比預設平均，非合計者在名稱旁註明），
+  自動計算的比率先各自合計再相除。
+- 只記了部分月份時照實標示：該格下方寫「2/3 個月」；期間頭尾不滿一季／一年時，欄名註明實際月份。沒記是「—」，不是 0。
+- **登錄**（`canEditReport`：主要時間欄是月份、且沒有「選項」欄位的表）：固定以月分欄，每格直接打字，離開格子就存；
+  Enter 往下、Tab 往右、Esc 還原；可從 Excel 貼上一整塊（空白格不動原本的數字）。
+  看不懂或沒存成功的格子標紅並保留內容。同一個月有兩筆以上時該欄不能填，要到「資料」分頁處理。
+  表格下方可直接加新項目（名稱、單位），不必進欄位設定。
+- **一個月只有一筆**：新月份的文件 ID 固定為 `month-YYYY-MM`（被別的月份用掉時加編號）。存檔在畫面上逐筆排隊，
+  寫入以交易進行並先確認該月是否已建立，已有就只更新填到的格子——連續快速填、兩個人同時填同一個新月份都不會互相蓋掉或變兩筆。
+- 欄位多到要捲動時，項目與「整段期間」固定在兩側，並停在最近有記的那一期。
+
+**期間選擇**（`PeriodRangePicker`，v1.49，取代 v1.48 的年度篩選）：全部、近 12 個月、今年（到本月）、去年、更早的各年度、自訂起訖月（起訖選反會自動對調）。
+
+**單張表 `/records/:id`** 四個分頁（能以總表呈現的表才有「總表」，呈現方式為總表者預設開它），總表、資料與統計共用同一組篩選（期間、各選項欄位、關鍵字）：
+- **總表**（`?tab=report`）：見上；可登錄、下載 Excel。
 - **資料**：預設依第一個日期／月份欄位新到舊，點欄名改排序，最下面合計。新增一筆後保留時間與選項，方便連續輸入。
   從 Excel 貼上時依欄名自動對欄位（對不到的提醒，可指定或新增成新欄位），跟現有資料完全相同的預設略過。下載 Excel＝目前篩選的內容。
 - **統計圖表**（`?tab=stats`）：選看什麼、怎麼算（合計／平均／最大／最小）、依什麼分、每月／每季／每年、表格再橫向分（例：月份 × 分隊）。
   可加總的量畫柱狀，比率、平均、極值畫折線，依內容分的畫由大到小的長條。可「設為預設統計」、下載統計表。
   - **比率一律先各自合計再相除**，不把各月百分比拿來平均（件數少的月份會被放大）；缺分子或分母的那筆整筆不算。
   - 中間沒記的月份補成空格（「—」），不是 0；折線在那裡斷開。
-- **欄位設定**（`?tab=settings`）：改名稱、分類、說明、欄位，按「儲存設定」才生效；封存／恢復；刪除整張表（僅管理員，連同所有資料）。
+- **欄位設定**（`?tab=settings`）：改名稱、分類、說明、呈現方式、是否顯示在首頁、欄位，按「儲存設定」才生效；封存／恢復；刪除整張表（僅管理員，連同所有資料）。
 
 日期與月份可以輸入民國或西元（115/3、115年3月、2026/3/1、1150301…），資料庫存西元、畫面顯示民國。
 帶有時刻的日期視為看不懂（照原文保留），避免默默丟掉時間。
@@ -769,7 +797,7 @@ Excel 讀檔 `lib/pdfConvertSheetRead.ts`／整理成表格的純函式 `lib/pdf
 貼上區提醒**不可放病患個資**；這只是提醒，系統無法辨識內容。
 
 模組：`types/dataset`、`config/datasets`、`lib/datasetValue`（解讀與欄位檢查）、`lib/datasetPaste`（貼上解析）、
-`lib/datasetStats`（篩選、排序、統計）皆為純函式，測試為 `npm run test:dataset`。
+`lib/datasetStats`（篩選、排序、統計）、`lib/datasetReport`（期間、總表彙總、登錄寫入規劃，v1.49）皆為純函式，測試為 `npm run test:dataset`。
 
 ---
 
@@ -813,11 +841,12 @@ Excel 讀檔 `lib/pdfConvertSheetRead.ts`／整理成表格的純函式 `lib/pdf
   （1970-01-01 是星期四，這樣剛好每個週一跳號；前端 `triageTagWeekIndex()` 與規則 `triageWeekIndex()` 同算法）。
   `lastStartSerial` 記最後一次加量的那張領取紀錄起始號，給安全規則核對用。
 
-- `datasets/{id}`（v1.48 新增）：{ name, group（分類）, description, fields[]（{id, name, type, unit, options[], formula（{operation, leftFieldId, rightFieldId} 或 null）, hidden}）,
-  archived, defaultStats（{measure, aggregation, groupBy, timeUnit, splitBy} 或 null）, ownerUid, createdAt, updatedAt, lastRecordAt, lastRecordByName }
+- `datasets/{id}`（v1.48 新增）：{ name, group（分類）, description, fields[]（{id, name, type, unit, options[], formula（{operation, leftFieldId, rightFieldId} 或 null）, aggregation（合併多月時 sum／average／max／min，v1.49）, hidden}）,
+  layout（`report`／`list`，v1.49）, pinned（顯示在首頁，v1.49）, archived, defaultStats（{measure, aggregation, groupBy, timeUnit, splitBy} 或 null）, ownerUid, createdAt, updatedAt, lastRecordAt, lastRecordByName }
   ——一張數據表的定義（見 2.11）。資料有新增或修改時同一批寫入 `lastRecordAt`，總覽頁不必讀每一筆。
-- `datasets/{id}/records/{id}`（v1.48 新增）：{ values（欄位 ID → 文字／數字／是否／null；月份 `YYYY-MM`、日期 `YYYY-MM-DD`）, rowOrder（同一次貼上的第幾列）,
-  createdBy, createdByName, createdAt, updatedByName, updatedAt }——一筆資料。自動計算的欄位不存。
+  v1.48 建的表沒有 layout、pinned、aggregation：讀取時依欄位猜呈現方式、視為顯示在首頁、百分比取平均其餘合計。
+- `datasets/{id}/records/{id}`（v1.48 新增）：{ values（欄位 ID → 文字／數字／是否／null；月份 `YYYY-MM`、年度 `YYYY`、日期 `YYYY-MM-DD`）, rowOrder（同一次貼上的第幾列）,
+  createdBy, createdByName, createdAt, updatedByName, updatedAt }——一筆資料。自動計算的欄位不存。從總表登錄的新月份，文件 ID 為 `month-YYYY-MM`（v1.49）。
 
 ### 安全規則（v1.8 改版）
 - 管理員以 `request.auth.token.email` 比對白名單認定（**不讀資料庫欄位**，避免竄改文件提權）；
@@ -931,7 +960,7 @@ EMS_System/
 │  │                unlockLockLogic.ts（解鎖工單鎖定時段的月份換算與判斷，純函式，v1.32）、
 │  │                userGrouping.ts（使用者管理的分頁與角色分組，v1.36）、revisionCheckLogic.ts（立即比對／匯出的階段判斷與期間計算，v1.37、v1.38）、
 │  │                liquidationCalc.ts（逐倉強平價與所需保證金，純函式，v1.40）、
-│  │                datasetValue.ts、datasetPaste.ts、datasetStats.ts（數據紀錄，純函式，v1.48）
+│  │                datasetValue.ts、datasetPaste.ts、datasetStats.ts（數據紀錄，純函式，v1.48）、datasetReport.ts（總表，純函式，v1.49）
 │  ├─ services/     authService、taskService、categoryService、checklistTemplateService、
 │  │                userService、holidayService、unlockRequestService、unlockPolicyService（v1.32）、revisionCheckService（v1.37）、triageTagService、pdfToolUsageService、datasetService、datasetExport（v1.48）
 │  ├─ hooks/        useAuth、useTasks、useCategories、useChecklistTemplates、useHolidays、usePdfWorkspace、usePdfToolUsage、useDatasets（v1.48）
@@ -939,7 +968,7 @@ EMS_System/
 │  ├─ components/   Layout、ProtectedRoute、ReminderPanel、TaskForm、HolidaySettings、
 │  │                ProgressSection、ChecklistSection、ChecklistTemplateBar、
 │  │                CompletionSection、LocalToolsGuide、PdfUsageLog、UnlockLockPanel（v1.32）、RevisionCheckPanel（v1.37）、RevisionReportPanel（v1.38）、LiquidationCalculator（v1.40）、ui；
-│  │                dataset/（數據紀錄的欄位編輯、表單、表格、篩選、貼上、統計、圖表，v1.48）、
+│  │                dataset/（數據紀錄的欄位編輯、表單、表格、篩選、貼上、統計、圖表，v1.48；首頁數據區、總表、期間選單、新增修改對話框，v1.49）、
 │  │                pdf/（PdfToolbox 工作區與檔案列、工具列、頁面清單、側邊預覽面板、大圖、下載區、共用元件）
 │  └─ pages/        LoginPage、RegisterPage、PendingApprovalPage、HomePage、NewTaskPage、
 │                   TaskDetailPage、CategoriesPage、ChecklistTemplatesPage、ToolsPage、UsersPage、

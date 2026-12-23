@@ -10,6 +10,7 @@ import {
   parseDateText,
   parseMonthText,
   parseNumberText,
+  parseYearText,
   readCell,
 } from './datasetValue';
 
@@ -101,6 +102,7 @@ export function inferFieldType(header: string, cells: readonly string[]): Datase
     samples.filter(test).length >= samples.length * TYPE_INFERENCE_MIN_RATIO;
   if (most((cell) => parseMonthText(cell, monthHint) !== null)) return 'month';
   if (most((cell) => parseDateText(cell, dateHint) !== null)) return 'date';
+  if (/年度|年份|^年$/.test(header) && most((cell) => parseYearText(cell) !== null)) return 'year';
   const isNumber = (cell: string) => {
     const parsed = parseCellText({ type: 'number', unit: '' }, cell);
     return !parsed.invalid;
@@ -121,7 +123,7 @@ export function inferField(header: string, cells: readonly string[]): DatasetFie
   const field = createField(type, type === 'number' ? name : header.replace(/\s+/g, ' ').trim());
   if (type === 'number') {
     const isPercent = cells.some((cell) => normalizeText(cell).endsWith('%'));
-    return { ...field, unit: isPercent ? '%' : unit };
+    return { ...field, unit: isPercent ? '%' : unit, aggregation: isPercent ? 'average' : 'sum' };
   }
   if (type === 'select') return { ...field, options: [...new Set(cells.filter((cell) => cell !== ''))] };
   return field;

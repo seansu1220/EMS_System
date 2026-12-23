@@ -6,7 +6,9 @@ import type {
   ComputedOperation,
   DatasetField,
   DatasetFieldType,
+  DatasetLayout,
   DatasetTemplate,
+  ReportUnit,
   StatsAggregation,
   StatsTimeUnit,
 } from '../types/dataset';
@@ -29,12 +31,20 @@ export const DATASET_LIMITS = {
   chartMaxCategories: 30,
   /** 時間軸最多補幾格空白期（避免打錯年份時補出幾百格）。 */
   timelineMaxGaps: 240,
+  /** 總表最多幾欄（自訂範圍打錯年份時避免畫出上千欄）。 */
+  reportMaxColumns: 240,
+  /** 首頁的清單顯示幾筆、幾個欄位。 */
+  homeListRows: 6,
+  homeListFields: 7,
+  /** 貼上建表時，超過這個筆數就不預設放到首頁（首頁每次打開都要讀一遍）。 */
+  homePinMaxRows: 300,
 } as const;
 
 /** 欄位種類選單（順序即顯示順序）。 */
 export const FIELD_TYPE_OPTIONS: readonly { value: DatasetFieldType; label: string; hint: string }[] = [
   { value: 'number', label: '數字', hint: '件數、人數、金額、分鐘數…' },
   { value: 'month', label: '月份', hint: '每月一筆的數據用這個' },
+  { value: 'year', label: '年度', hint: '例如標案年度' },
   { value: 'date', label: '日期', hint: '記到哪一天' },
   { value: 'select', label: '選項', hint: '固定幾種，例如分隊、類別' },
   { value: 'text', label: '文字', hint: '備註、說明、編號' },
@@ -61,6 +71,25 @@ export const STATS_TIME_UNITS: readonly { value: StatsTimeUnit; label: string }[
   { value: 'quarter', label: '每季' },
   { value: 'year', label: '每年' },
 ];
+
+/** 呈現方式選單。 */
+export const DATASET_LAYOUTS: readonly { value: DatasetLayout; label: string; hint: string }[] = [
+  { value: 'report', label: '總表', hint: '每月登錄的數字：一列一個項目、一欄一個月' },
+  { value: 'list', label: '清單', hint: '標案、活動：一筆一列' },
+];
+
+/** 總表的期別選單。 */
+export const REPORT_UNITS: readonly { value: ReportUnit; label: string }[] = [
+  { value: 'month', label: '月' },
+  { value: 'quarter', label: '季' },
+  { value: 'year', label: '年' },
+  { value: 'total', label: '整段' },
+];
+
+/** 首頁與總表打開時預設的期間：近 12 個月。 */
+export const DEFAULT_REPORT_RANGE_PRESET = 'last12';
+/** 「近 N 個月」的 N。 */
+export const RECENT_MONTHS = 12;
 
 /** 「看什麼」選單裡代表資料筆數的值。 */
 export const STATS_COUNT_MEASURE = 'count';
@@ -109,17 +138,37 @@ const field = (
   name: string,
   type: DatasetFieldType,
   extra: Partial<DatasetField> = {},
-): DatasetField => ({ id, name, type, unit: '', options: [], formula: null, hidden: false, ...extra });
+): DatasetField => ({ id, name, type, unit: '', options: [], formula: null, aggregation: 'sum', hidden: false, ...extra });
 
 /** 內建範本：套用後欄位都還能改。 */
 export const DATASET_TEMPLATES: readonly DatasetTemplate[] = [
   {
-    id: 'monthly-count',
-    title: '每月件數',
-    usage: '每個月記一個數字，看趨勢。',
+    id: 'ems-indicators',
+    title: '救護數據（每月）',
+    usage: 'OHCA、STEMI、各種處置件數放在同一張總表，每月填一欄，項目隨時可加。',
+    defaultName: '救護數據',
+    layout: 'report',
     fields: [
       field('month', '月份', 'month'),
-      field('count', '件數', 'number', { unit: '件' }),
+      field('ohcaSurvival', 'OHCA 康復出院', 'number', { unit: '人' }),
+      field('stemi', 'STEMI 人數', 'number', { unit: '人' }),
+      field('ekg', '12 導程心電圖', 'number', { unit: '件' }),
+    ],
+  },
+  {
+    id: 'tender',
+    title: '標案',
+    usage: '一案一列，記年度、經費、期程、廠商和進度。',
+    defaultName: '標案',
+    layout: 'list',
+    fields: [
+      field('year', '年度', 'year'),
+      field('title', '標案名稱', 'text'),
+      field('budget', '經費', 'number', { unit: '元' }),
+      field('startDate', '開始日', 'date'),
+      field('endDate', '結束日', 'date'),
+      field('status', '進度', 'select', { options: ['規劃中', '招標中', '履約中', '驗收中', '已結案'] }),
+      field('vendor', '廠商', 'text'),
       field('note', '備註', 'text'),
     ],
   },
@@ -127,6 +176,8 @@ export const DATASET_TEMPLATES: readonly DatasetTemplate[] = [
     id: 'monthly-rate',
     title: '每月達成率',
     usage: '填符合件數和總件數，百分比自動算。',
+    defaultName: '',
+    layout: 'report',
     fields: [
       field('month', '月份', 'month'),
       field('matched', '符合件數', 'number', { unit: '件' }),
@@ -142,6 +193,8 @@ export const DATASET_TEMPLATES: readonly DatasetTemplate[] = [
     id: 'squad-monthly',
     title: '各分隊每月數據',
     usage: '每月每個分隊一筆，可看排行和分隊 × 月份對照。',
+    defaultName: '',
+    layout: 'list',
     fields: [
       field('month', '月份', 'month'),
       field('squad', '分隊', 'select', { options: [...TRIAGE_TAG_UNITS] }),
@@ -152,10 +205,12 @@ export const DATASET_TEMPLATES: readonly DatasetTemplate[] = [
   {
     id: 'event-log',
     title: '事件／活動紀錄',
-    usage: '訓練、會議、採購這類一次一筆的紀錄。',
+    usage: '訓練、會議這類一次一筆的紀錄。',
+    defaultName: '',
+    layout: 'list',
     fields: [
       field('date', '日期', 'date'),
-      field('category', '類別', 'select', { options: ['訓練', '會議', '採購', '其他'] }),
+      field('category', '類別', 'select', { options: ['訓練', '會議', '其他'] }),
       field('title', '事項', 'text'),
       field('amount', '數量', 'number'),
       field('note', '備註', 'text'),
@@ -165,6 +220,8 @@ export const DATASET_TEMPLATES: readonly DatasetTemplate[] = [
     id: 'blank',
     title: '自己設定欄位',
     usage: '從兩個欄位開始，要什麼自己加。',
+    defaultName: '',
+    layout: 'report',
     fields: [field('month', '月份', 'month'), field('value', '數值', 'number')],
   },
 ];

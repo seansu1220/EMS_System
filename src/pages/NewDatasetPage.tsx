@@ -5,9 +5,10 @@ import { useAuth } from '../hooks/useAuth';
 import { useDatasets } from '../hooks/useDatasets';
 import { DATASET_LIMITS, DATASET_TEMPLATES } from '../config/datasets';
 import { buildPastedRecords, inferFields, parsePastedTable } from '../lib/datasetPaste';
+import { suggestLayout } from '../lib/datasetReport';
 import { validateFields, visibleFields } from '../lib/datasetValue';
 import { addDatasetRecords, createDataset } from '../services/datasetService';
-import type { DatasetField, PastedTable } from '../types/dataset';
+import type { DatasetField, DatasetTemplate, PastedTable } from '../types/dataset';
 import { DatasetFieldEditor } from '../components/dataset/DatasetFieldEditor';
 import { DatasetInfoFields, type DatasetInfo } from '../components/dataset/DatasetInfoFields';
 import { PasteArea } from '../components/dataset/PasteArea';
@@ -26,7 +27,13 @@ export function NewDatasetPage() {
   const { user } = useAuth();
   const { datasets } = useDatasets();
   const navigate = useNavigate();
-  const [info, setInfo] = useState<DatasetInfo>({ name: '', group: '', description: '' });
+  const [info, setInfo] = useState<DatasetInfo>({
+    name: '',
+    group: '',
+    description: '',
+    layout: 'list',
+    pinned: true,
+  });
   const [fields, setFields] = useState<DatasetField[] | null>(null);
   const [source, setSource] = useState<PastedSource | null>(null);
   const [text, setText] = useState('');
@@ -41,12 +48,18 @@ export function NewDatasetPage() {
     const inferred = inferFields(table);
     setSource({ table, columnFieldIds: inferred.map((field) => field.id) });
     setFields(inferred);
+    setInfo({
+      ...info,
+      layout: suggestLayout(inferred),
+      pinned: table.rows.length <= DATASET_LIMITS.homePinMaxRows,
+    });
     setError(null);
   }
 
-  function startFromTemplate(templateFields: readonly DatasetField[]) {
+  function startFromTemplate(template: DatasetTemplate) {
     setSource(null);
-    setFields(templateFields.map((field) => ({ ...field })));
+    setInfo({ ...info, name: template.defaultName, layout: template.layout, pinned: true });
+    setFields(template.fields.map((field) => ({ ...field })));
     setError(null);
   }
 
@@ -76,6 +89,7 @@ export function NewDatasetPage() {
     try {
       const datasetId = await createDataset(
         {
+          ...info,
           name,
           group: info.group.trim(),
           description: info.description.trim(),
@@ -120,7 +134,7 @@ export function NewDatasetPage() {
                 key={template.id}
                 type="button"
                 className="rounded-lg border border-slate-200 p-3 text-left transition-colors hover:border-slate-400 hover:bg-slate-50"
-                onClick={() => startFromTemplate(template.fields)}
+                onClick={() => startFromTemplate(template)}
               >
                 <span className="block font-medium text-slate-800">{template.title}</span>
                 <span className="mt-1 block text-sm text-slate-600">{template.usage}</span>

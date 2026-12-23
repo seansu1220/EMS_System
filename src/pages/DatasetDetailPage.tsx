@@ -1,23 +1,33 @@
-/** 單張數據表 `/records/:datasetId`：資料、統計、欄位設定三個分頁，共用同一組篩選。 */
+/** 單張數據表 `/records/:datasetId`：總表、資料、統計、欄位設定分頁，共用同一組篩選。 */
 import { useMemo, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
 import { useDataset, useDatasets } from '../hooks/useDatasets';
 import { DATASET_LIMITS } from '../config/datasets';
 import { EMPTY_FILTER, filterRecords, sortRecords } from '../lib/datasetStats';
-import { addDatasetRecords, deleteDatasetRecords, updateDatasetRecord } from '../services/datasetService';
-import { downloadRecords } from '../services/datasetExport';
-import type { DatasetRecord, RecordFilter } from '../types/dataset';
-import { DatasetDialog } from '../components/dataset/DatasetDialog';
+import {
+  buildPeriodReport,
+  canEditReport,
+  canShowReport,
+  defaultRangeChoice,
+  rangeOfRecords,
+  resolveRange,
+} from '../lib/datasetReport';
+import { deleteDatasetRecords } from '../services/datasetService';
+import { downloadRecords, downloadReports } from '../services/datasetExport';
+import type { Dataset, DatasetRecord, RecordFilter, ReportUnit } from '../types/dataset';
 import { DatasetFilterBar } from '../components/dataset/DatasetFilterBar';
 import { DatasetPasteDialog } from '../components/dataset/DatasetPasteDialog';
-import { DatasetRecordForm } from '../components/dataset/DatasetRecordForm';
+import { DatasetRecordDialog } from '../components/dataset/DatasetRecordDialog';
 import { DatasetRecordTable } from '../components/dataset/DatasetRecordTable';
 import { DatasetSettingsPanel } from '../components/dataset/DatasetSettingsPanel';
 import { DatasetStatsPanel } from '../components/dataset/DatasetStatsPanel';
-import { Badge, Button, CenteredSpinner, ErrorBanner } from '../components/ui';
+import { PeriodReportTable } from '../components/dataset/PeriodReportTable';
+import { ReportUnitTabs } from '../components/dataset/ReportUnitTabs';
+import { Badge, Button, Card, CenteredSpinner, ErrorBanner } from '../components/ui';
 
 const TABS = [
+  { id: 'report', label: '總表' },
   { id: 'data', label: '資料' },
   { id: 'stats', label: '統計圖表' },
   { id: 'settings', label: '欄位設定' },
@@ -26,7 +36,17 @@ const TABS = [
 /** 目前開著的對話框。 */
 type OpenDialog = { kind: 'add' } | { kind: 'paste' } | { kind: 'edit'; record: DatasetRecord } | null;
 
-const formatDateTime = (iso: string) => (iso ? new Date(iso).toLocaleString('zh-TW', { hour12: false }) : '');
+/**
+ * 剛打開時的篩選：總表看近 12 個月，清單看全部。
+ * 資料全都比近 12 個月還舊時改看全部，才不會一打開是空的。
+ */
+function initialFilter(dataset: Dataset, records: readonly DatasetRecord[], now: Date): RecordFilter {
+  const recent = defaultRangeChoice(now);
+  const recentStart = resolveRange(recent, now)?.start ?? '';
+  const dataEnd = rangeOfRecords(dataset.fields, records)?.end;
+  const showsRecent = dataset.layout === 'report' && (dataEnd === undefined || dataEnd >= recentStart);
+  return { ...EMPTY_FILTER, range: showsRecent ? recent : { ...recent, preset: 'all' } };
+}
 
 export function DatasetDetailPage() {
   const { datasetId = '' } = useParams();
@@ -41,14 +61,26 @@ function DatasetDetail({ datasetId }: { datasetId: string }) {
   const navigate = useNavigate();
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
-  const [filter, setFilter] = useState<RecordFilter>(EMPTY_FILTER);
+  const [now] = useState(() => new Date());
+  /** 使用者改過的篩選；還沒動過為 null，用剛打開時的預設。 */
+  const [chosenFilter, setFilter] = useState<RecordFilter | null>(null);
+  const [unit, setUnit] = useState<ReportUnit>('month');
+  const [editing, setEditing] = useState(false);
   const [dialog, setDialog] = useState<OpenDialog>(null);
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(new Set());
   const [error, setError] = useState<string | null>((location.state as { error?: string } | null)?.error ?? null);
   const [notice, setNotice] = useState('');
 
   const fields = dataset?.fields;
-  const matched = useMemo(() => (fields ? filterRecords(fields, records, filter) : []), [fields, records, filter]);
+  const filter = useMemo(
+    () => chosenFilter ?? (dataset ? initialFilter(dataset, records, now) : EMPTY_FILTER),
+    [chosenFilter, dataset, records, now],
+  );
+  const range = resolveRange(filter.range, now);
+  const matched = useMemo(
+    () => (fields ? filterRecords(fields, records, filter, resolveRange(filter.range, now)) : []),
+    [fields, records, filter, now],
+  );
 
   if (loading) return <CenteredSpinner />;
   if (!dataset || !user) {
@@ -60,7 +92,13 @@ function DatasetDetail({ datasetId }: { datasetId: string }) {
     );
   }
 
-  const tab = TABS.find((each) => each.id === searchParams.get('tab'))?.id ?? 'data';
+  const hasReport = canShowReport(dataset.fields);
+  const tabs = TABS.filter((each) => each.id !== 'report' || hasReport);
+  const defaultTab = hasReport && dataset.layout === 'report' ? 'report' : 'data';
+  const tab = tabs.find((each) => each.id === searchParams.get('tab'))?.id ?? defaultTab;
+  // 不限期間時，總表從最早的資料列到最新的。
+  const reportRange = range ?? rangeOfRecords(dataset.fields, records) ?? resolveRange(defaultRangeChoice(now), now);
+  const canEdit = canEditReport(dataset.fields);
   // 只算目前篩選看得到的，避免刪到看不見的資料。
   const selected = matched.filter((record) => selectedIds.has(record.id));
 
@@ -97,14 +135,14 @@ function DatasetDetail({ datasetId }: { datasetId: string }) {
       </div>
 
       <div className="flex gap-1 border-b border-slate-200">
-        {TABS.map((each) => (
+        {tabs.map((each) => (
           <button
             key={each.id}
             type="button"
             aria-current={tab === each.id ? 'page' : undefined}
             onClick={() => {
               setNotice('');
-              setSearchParams(each.id === 'data' ? {} : { tab: each.id }, { replace: true });
+              setSearchParams({ tab: each.id }, { replace: true });
             }}
             className={`-mb-px border-b-2 px-4 py-2 text-sm font-medium ${
               tab === each.id ? 'border-slate-800 text-slate-800' : 'border-transparent text-slate-500 hover:text-slate-800'
@@ -122,7 +160,7 @@ function DatasetDetail({ datasetId }: { datasetId: string }) {
         </p>
       )}
 
-      {tab !== 'settings' && records.length > 0 && (
+      {tab !== 'settings' && (records.length > 0 || tab === 'report') && (
         <DatasetFilterBar
           fields={dataset.fields}
           records={records}
@@ -132,6 +170,41 @@ function DatasetDetail({ datasetId }: { datasetId: string }) {
         />
       )}
 
+      {tab === 'report' && reportRange && (
+        <>
+          <div className="flex flex-wrap items-center gap-2">
+            {canEdit ? (
+              <Button onClick={() => setEditing(!editing)}>{editing ? '完成登錄' : '登錄數字'}</Button>
+            ) : (
+              <Button onClick={() => setDialog({ kind: 'add' })}>＋ 新增一筆</Button>
+            )}
+            {/* 登錄時固定一欄一個月。 */}
+            {!(editing && canEdit) && <ReportUnitTabs unit={unit} onChange={setUnit} />}
+            <Button
+              variant="secondary"
+              onClick={() =>
+                run(async () => {
+                  const report = buildPeriodReport(dataset.fields, matched, reportRange, unit);
+                  if (report) await downloadReports(`${dataset.name}_總表`, [{ dataset, report }]);
+                }, '已下載總表。')}
+            >
+              下載 Excel
+            </Button>
+            {notice && <span className="text-sm text-green-700">{notice}</span>}
+          </div>
+          <Card>
+            <PeriodReportTable
+              dataset={dataset}
+              records={matched}
+              allRecords={records}
+              range={reportRange}
+              unit={unit}
+              editing={editing && canEdit}
+              user={user}
+            />
+          </Card>
+        </>
+      )}
       {tab === 'data' && (
         <>
           <div className="flex flex-wrap items-center gap-2">
@@ -180,35 +253,14 @@ function DatasetDetail({ datasetId }: { datasetId: string }) {
         />
       </div>
 
-      {dialog?.kind === 'add' && (
-        <DatasetDialog title="新增一筆" onClose={() => setDialog(null)}>
-          <DatasetRecordForm
-            fields={dataset.fields}
-            records={records}
-            record={null}
-            onSubmit={(values) => addDatasetRecords(datasetId, [values], user)}
-            onCancel={() => setDialog(null)}
-          />
-        </DatasetDialog>
-      )}
-      {dialog?.kind === 'edit' && (
-        <DatasetDialog title="修改資料" onClose={() => setDialog(null)}>
-          <DatasetRecordForm
-            fields={dataset.fields}
-            records={records}
-            record={dialog.record}
-            onSubmit={async (values) => {
-              await updateDatasetRecord(datasetId, dialog.record.id, values, user);
-              setDialog(null);
-            }}
-            onCancel={() => setDialog(null)}
-          />
-          <p className="text-xs text-slate-400">
-            {dialog.record.createdByName} 於 {formatDateTime(dialog.record.createdAt)} 新增
-            {dialog.record.updatedAt !== dialog.record.createdAt
-              && `，${dialog.record.updatedByName} 於 ${formatDateTime(dialog.record.updatedAt)} 修改`}
-          </p>
-        </DatasetDialog>
+      {(dialog?.kind === 'add' || dialog?.kind === 'edit') && (
+        <DatasetRecordDialog
+          dataset={dataset}
+          records={records}
+          record={dialog.kind === 'edit' ? dialog.record : null}
+          user={user}
+          onClose={() => setDialog(null)}
+        />
       )}
       {dialog?.kind === 'paste' && (
         <DatasetPasteDialog

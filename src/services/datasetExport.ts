@@ -2,7 +2,8 @@
 import { NUMBER_DIGITS } from '../config/datasets';
 import { fieldTitle, isPercentField, readCell, visibleFields } from '../lib/datasetValue';
 import { describeStats, measureField } from '../lib/datasetStats';
-import type { CellValue, Dataset, DatasetRecord, StatsConfig, StatsResult } from '../types/dataset';
+import { missingMonthsNote } from '../lib/datasetReport';
+import type { CellValue, Dataset, DatasetRecord, PeriodReport, StatsConfig, StatsResult } from '../types/dataset';
 
 type SheetCell = string | number | null;
 
@@ -22,15 +23,35 @@ function columnWidths(rows: readonly SheetCell[][]): { wch: number }[] {
   }));
 }
 
-async function saveSheet(fileName: string, sheetName: string, rows: SheetCell[][]): Promise<void> {
+interface SheetContent {
+  name: string;
+  /** 第一列是欄名，每列一樣寬。 */
+  rows: SheetCell[][];
+  /** 寫在表格下方的說明，一則一列。 */
+  notes?: string[];
+}
+
+/** Excel 分頁名稱上限 31 字、不能重複。 */
+function uniqueSheetName(name: string, used: Set<string>): string {
+  const base = safeName(name).slice(0, 28) || '工作表';
+  let candidate = base;
+  for (let suffix = 2; used.has(candidate); suffix += 1) candidate = `${base}_${suffix}`;
+  used.add(candidate);
+  return candidate;
+}
+
+async function saveWorkbook(fileName: string, contents: readonly SheetContent[]): Promise<void> {
   const XLSX = await import('xlsx');
-  const sheet = XLSX.utils.aoa_to_sheet(rows);
-  sheet['!cols'] = columnWidths(rows);
-  sheet['!autofilter'] = {
-    ref: XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: rows.length - 1, c: rows[0].length - 1 } }),
-  };
   const workbook = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(workbook, sheet, sheetName);
+  const usedNames = new Set<string>();
+  for (const { name, rows, notes = [] } of contents) {
+    const sheet = XLSX.utils.aoa_to_sheet([...rows, ...(notes.length > 0 ? [[], ...notes.map((note) => [note])] : [])]);
+    sheet['!cols'] = columnWidths(rows);
+    sheet['!autofilter'] = {
+      ref: XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: rows.length - 1, c: rows[0].length - 1 } }),
+    };
+    XLSX.utils.book_append_sheet(workbook, sheet, uniqueSheetName(name, usedNames));
+  }
   XLSX.writeFile(workbook, `${safeName(fileName)}_${todayText()}.xlsx`, { compression: true });
 }
 
@@ -51,7 +72,7 @@ export async function downloadRecords(dataset: Dataset, records: readonly Datase
         if (typeof cell.value === 'number') return numberCell(cell.value, field.type === 'computed' ? NUMBER_DIGITS.derived : NUMBER_DIGITS.raw);
         return cell.text;
       }));
-    await saveSheet(dataset.name, '資料', [header, ...body]);
+    await saveWorkbook(dataset.name, [{ name: '資料', rows: [header, ...body] }]);
   } catch (error) {
     throw new Error(`下載資料失敗（datasetExport.downloadRecords）：${(error as Error).message}`);
   }
@@ -66,12 +87,42 @@ export async function downloadStats(dataset: Dataset, config: StatsConfig, stats
     const line = (label: string, cells: readonly (number | null)[], total: number | null): SheetCell[] =>
       [label, ...cells.map((cell) => numberCell(cell, digits)), numberCell(total, digits)];
     const totalTitle = `${measure ? measure.name : '資料筆數'}${measure && isPercentField(measure) ? '（%）' : ''}`;
-    await saveSheet(`${dataset.name}_統計_${describeStats(dataset.fields, config)}`.slice(0, 100), '統計', [
+    const rows = [
       [groupName, ...stats.columns.map((column) => column.label), stats.columns.length > 0 ? '全部' : totalTitle],
       ...stats.rows.map((row) => line(row.label, row.cells, row.total)),
       line('全部', stats.columnTotals, stats.grandTotal),
-    ]);
+    ];
+    await saveWorkbook(`${dataset.name}_統計_${describeStats(dataset.fields, config)}`.slice(0, 100), [{ name: '統計', rows }]);
   } catch (error) {
     throw new Error(`下載統計表失敗（datasetExport.downloadStats）：${(error as Error).message}`);
+  }
+}
+
+/** 下載總表，一張數據表一個分頁；只有部分月份有記的格子列在表格下方。 */
+export async function downloadReports(
+  fileName: string,
+  reports: readonly { dataset: Dataset; report: PeriodReport }[],
+): Promise<void> {
+  try {
+    await saveWorkbook(fileName, reports.map(({ dataset, report }) => {
+      const columns = [...report.columns, report.whole];
+      const notes = report.rows.flatMap((row) => [...row.cells, row.total].flatMap((cell, index) => {
+        const note = missingMonthsNote(dataset.fields, cell, columns[index]);
+        return note ? [`${row.field.name}，${columns[index].label}：只有 ${note}有資料`] : [];
+      }));
+      return {
+        name: dataset.name,
+        rows: [
+          ['項目', '單位', ...columns.map((column) => column.label)],
+          ...report.rows.map(({ field, cells, total }) => {
+            const digits = isPercentField(field) ? NUMBER_DIGITS.percent : NUMBER_DIGITS.derived;
+            return [field.name, field.unit, ...[...cells, total].map((cell) => numberCell(cell.value, digits))];
+          }),
+        ],
+        notes,
+      };
+    }));
+  } catch (error) {
+    throw new Error(`下載總表失敗（datasetExport.downloadReports）：${(error as Error).message}`);
   }
 }

@@ -30,7 +30,13 @@ export function DatasetSettingsPanel({
   const [busy, setBusy] = useState(false);
 
   const current: SettingsDraft = draft ?? {
-    info: { name: dataset.name, group: dataset.group, description: dataset.description },
+    info: {
+      name: dataset.name,
+      group: dataset.group,
+      description: dataset.description,
+      layout: dataset.layout,
+      pinned: dataset.pinned,
+    },
     fields: dataset.fields,
   };
   const edit = (changes: Partial<SettingsDraft>) => {
@@ -64,6 +70,7 @@ export function DatasetSettingsPanel({
     void run(
       () =>
         updateDataset(dataset.id, {
+          ...current.info,
           name,
           group: current.info.group.trim(),
           description: current.info.description.trim(),
