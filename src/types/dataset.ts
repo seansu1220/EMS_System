@@ -24,6 +24,9 @@ export interface ComputedFormula {
   rightFieldId: string;
 }
 
+/** 目標是「至少要到」還是「最多不超過」。 */
+export type TargetDirection = 'atLeast' | 'atMost';
+
 export interface DatasetField {
   /** 欄位 ID，同一張表內不重複；建立後不變，資料靠它對應。 */
   id: string;
@@ -37,6 +40,9 @@ export interface DatasetField {
   formula: ComputedFormula | null;
   /** 好幾個月合成一季、一年時怎麼算；只有數字會用到（自動計算的比率固定先合計再相除）。 */
   aggregation: StatsAggregation;
+  /** 目標值；沒設定為 null。合計的項目是「每個月」的目標。 */
+  target: number | null;
+  targetDirection: TargetDirection;
   /** 已移除：畫面不顯示，但資料還在，可以恢復。 */
   hidden: boolean;
 }
@@ -50,9 +56,30 @@ export type CellValue = string | number | boolean | null;
 /** 一筆資料的內容：欄位 ID → 值。 */
 export type RecordValues = Record<string, CellValue>;
 
+/** 一個數字的來源。 */
+export interface CellSource {
+  /** 哪一天從原本的系統輸出，`YYYY-MM-DD`；沒註明為空字串。 */
+  asOf: string;
+  /** 當初的用途，例：7 月局務會報。 */
+  purpose: string;
+  /** 誰、什麼時候登錄的（ISO 時間）。 */
+  byName: string;
+  at: string;
+}
+
+/** 改掉之前的數字。 */
+export interface CellVersion {
+  value: CellValue;
+  source: CellSource | null;
+}
+
 export interface DatasetRecord {
   id: string;
   values: RecordValues;
+  /** 欄位 ID → 目前這個數字的來源；沒有註明的沒有那個鍵。 */
+  sources: Record<string, CellSource>;
+  /** 欄位 ID → 之前的數字，舊到新。 */
+  history: Record<string, CellVersion[]>;
   /** 同一次貼上的第幾列（0 起），用來維持原本的順序；手動新增為 0。 */
   rowOrder: number;
   createdBy: string;
@@ -142,7 +169,7 @@ export interface RangeChoice {
   custom: PeriodRange;
 }
 
-/** 總表一欄的長度；total＝不分期，只看整段。 */
+/** 總表一欄的長度；total＝不分期，顯示摘要。 */
 export type ReportUnit = StatsTimeUnit | 'total';
 
 export interface ReportColumn {
@@ -173,6 +200,47 @@ export interface PeriodReport {
   rows: ReportRow[];
 }
 
+/** 跟去年同期的比較。 */
+export interface ReportComparison {
+  current: number;
+  previous: number;
+  difference: number;
+  /** 增減百分比；去年是 0 時算不出來，為 null。 */
+  percent: number | null;
+  /** 拿來比的月份（今年的）。 */
+  months: string[];
+  /** 今年有些月份去年沒記，沒有列入比較。 */
+  isPartial: boolean;
+}
+
+export interface TargetResult {
+  goal: number;
+  met: boolean;
+}
+
+/** 走勢的一點。 */
+export interface SeriesPoint {
+  key: string;
+  label: string;
+  value: number | null;
+  lastYear: number | null;
+}
+
+/** 摘要的一列。 */
+export interface SummaryRow {
+  field: DatasetField;
+  total: ReportCell;
+  /** 只有部分月份有記時的說明，例：`7/12 個月`。 */
+  missingNote: string | null;
+  comparison: ReportComparison | null;
+  target: TargetResult | null;
+  series: SeriesPoint[];
+  /** 最近有記的那個月與它的來源；整段都沒記為 null。 */
+  latest: { month: string; source: CellSource | null } | null;
+  /** 當月還沒過完就輸出的月份。 */
+  provisionalMonths: string[];
+}
+
 /** 總表裡改了哪一格。 */
 export interface ReportEdit {
   /** `YYYY-MM`。 */
@@ -187,6 +255,8 @@ export interface MonthWrite {
   recordId: string;
   /** 畫面上還沒有這個月。寫入當下仍要確認一次，可能剛被別人（或上一格）建好。 */
   isNew: boolean;
+  /** values 裡哪一個是月份（其他都是填的數字）。 */
+  timeFieldId: string;
   values: RecordValues;
 }
 

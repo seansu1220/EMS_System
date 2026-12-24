@@ -15,8 +15,8 @@ import {
 import { SortableContext, arrayMove, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { COMPUTED_OPERATIONS, FIELD_TYPE_OPTIONS, PERCENT_UNIT, STATS_AGGREGATIONS } from '../../config/datasets';
-import { changeFieldType, createField } from '../../lib/datasetValue';
-import type { ComputedFormula, ComputedOperation, DatasetField, DatasetFieldType, StatsAggregation } from '../../types/dataset';
+import { changeFieldType, createField, parseNumberText } from '../../lib/datasetValue';
+import type { ComputedFormula, ComputedOperation, DatasetField, DatasetFieldType, StatsAggregation, TargetDirection } from '../../types/dataset';
 import { Button, INPUT_BASE_CLASS } from '../ui';
 
 export function DatasetFieldEditor({
@@ -202,11 +202,56 @@ function FieldRow({
             </select>
           </label>
         )}
+        {(field.type === 'number' || field.type === 'computed') && <TargetEditor field={field} onChange={onChange} />}
         {field.type !== 'select' && field.type !== 'computed' && field.type !== 'number' && (
           <p className="text-xs text-slate-400">{typeHint}</p>
         )}
       </div>
     </li>
+  );
+}
+
+/** 目標值：沒有、至少、最多。 */
+function TargetEditor({ field, onChange }: { field: DatasetField; onChange: (field: DatasetField) => void }) {
+  const [text, setText] = useState(field.target === null ? '' : String(field.target));
+  const [enabled, setEnabled] = useState(field.target !== null);
+  const isMonthly = field.type === 'number' && field.aggregation === 'sum';
+  return (
+    <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-500">
+      {isMonthly ? '每月目標' : '目標'}
+      <select
+        aria-label="目標方向"
+        className="rounded border border-slate-300 bg-white px-2 py-1 text-xs text-slate-700"
+        value={enabled ? field.targetDirection : ''}
+        onChange={(event) => {
+          const direction = event.target.value as TargetDirection | '';
+          setEnabled(direction !== '');
+          if (direction === '') {
+            setText('');
+            onChange({ ...field, target: null });
+          } else onChange({ ...field, targetDirection: direction });
+        }}
+      >
+        <option value="">沒有</option>
+        <option value="atLeast">至少</option>
+        <option value="atMost">最多</option>
+      </select>
+      {enabled && (
+        <input
+          type="text"
+          inputMode="decimal"
+          aria-label="目標值"
+          className="w-20 rounded border border-slate-300 bg-white px-2 py-1 text-xs text-slate-700"
+          value={text}
+          onChange={(event) => {
+            setText(event.target.value);
+            onChange({ ...field, target: parseNumberText(event.target.value, field.unit) });
+          }}
+        />
+      )}
+      {enabled && field.unit}
+      {enabled && text.trim() !== '' && field.target === null && <span className="text-red-600">請填數字</span>}
+    </div>
   );
 }
 

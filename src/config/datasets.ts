@@ -38,13 +38,15 @@ export const DATASET_LIMITS = {
   homeListFields: 7,
   /** 貼上建表時，超過這個筆數就不預設放到首頁（首頁每次打開都要讀一遍）。 */
   homePinMaxRows: 300,
+  /** 一格最多留幾個改掉之前的數字。 */
+  maxCellHistory: 20,
 } as const;
 
 /** 欄位種類選單（順序即顯示順序）。 */
 export const FIELD_TYPE_OPTIONS: readonly { value: DatasetFieldType; label: string; hint: string }[] = [
   { value: 'number', label: '數字', hint: '件數、人數、金額、分鐘數…' },
   { value: 'month', label: '月份', hint: '每月一筆的數據用這個' },
-  { value: 'year', label: '年度', hint: '例如標案年度' },
+  { value: 'year', label: '年度', hint: '一年一筆的數據用這個' },
   { value: 'date', label: '日期', hint: '記到哪一天' },
   { value: 'select', label: '選項', hint: '固定幾種，例如分隊、類別' },
   { value: 'text', label: '文字', hint: '備註、說明、編號' },
@@ -75,15 +77,15 @@ export const STATS_TIME_UNITS: readonly { value: StatsTimeUnit; label: string }[
 /** 呈現方式選單。 */
 export const DATASET_LAYOUTS: readonly { value: DatasetLayout; label: string; hint: string }[] = [
   { value: 'report', label: '總表', hint: '每月登錄的數字：一列一個項目、一欄一個月' },
-  { value: 'list', label: '清單', hint: '標案、活動：一筆一列' },
+  { value: 'list', label: '清單', hint: '活動、會議：一筆一列' },
 ];
 
 /** 總表的期別選單。 */
 export const REPORT_UNITS: readonly { value: ReportUnit; label: string }[] = [
+  { value: 'total', label: '摘要' },
   { value: 'month', label: '月' },
   { value: 'quarter', label: '季' },
   { value: 'year', label: '年' },
-  { value: 'total', label: '整段' },
 ];
 
 /** 首頁與總表打開時預設的期間：近 12 個月。 */
@@ -130,6 +132,9 @@ export const DATASET_CHART = {
   labelAllMaxPoints: 12,
   tickCount: 4,
   color: '#257de0',
+  /** 去年同期的對照線（另外用虛線區分，不只靠顏色）。 */
+  lastYearColor: '#64748b',
+  targetColor: '#b45309',
   gridColor: '#e2e8f0',
 } as const;
 
@@ -138,38 +143,26 @@ const field = (
   name: string,
   type: DatasetFieldType,
   extra: Partial<DatasetField> = {},
-): DatasetField => ({ id, name, type, unit: '', options: [], formula: null, aggregation: 'sum', hidden: false, ...extra });
+): DatasetField => ({ id, name, type, unit: '', options: [], formula: null, aggregation: 'sum', target: null, targetDirection: 'atLeast', hidden: false, ...extra });
 
 /** 內建範本：套用後欄位都還能改。 */
 export const DATASET_TEMPLATES: readonly DatasetTemplate[] = [
   {
     id: 'ems-indicators',
     title: '救護數據（每月）',
-    usage: 'OHCA、STEMI、各種處置件數放在同一張總表，每月填一欄，項目隨時可加。',
+    usage: 'OHCA、STEMI、各種處置件數，每月填一次，自動跟去年同期比、畫走勢。',
     defaultName: '救護數據',
     layout: 'report',
     fields: [
       field('month', '月份', 'month'),
+      field('ohca', 'OHCA 件數', 'number', { unit: '件' }),
       field('ohcaSurvival', 'OHCA 康復出院', 'number', { unit: '人' }),
+      field('ohcaRate', 'OHCA 康復出院率', 'computed', {
+        unit: PERCENT_UNIT,
+        formula: { operation: 'percent', leftFieldId: 'ohcaSurvival', rightFieldId: 'ohca' },
+      }),
       field('stemi', 'STEMI 人數', 'number', { unit: '人' }),
       field('ekg', '12 導程心電圖', 'number', { unit: '件' }),
-    ],
-  },
-  {
-    id: 'tender',
-    title: '標案',
-    usage: '一案一列，記年度、經費、期程、廠商和進度。',
-    defaultName: '標案',
-    layout: 'list',
-    fields: [
-      field('year', '年度', 'year'),
-      field('title', '標案名稱', 'text'),
-      field('budget', '經費', 'number', { unit: '元' }),
-      field('startDate', '開始日', 'date'),
-      field('endDate', '結束日', 'date'),
-      field('status', '進度', 'select', { options: ['規劃中', '招標中', '履約中', '驗收中', '已結案'] }),
-      field('vendor', '廠商', 'text'),
-      field('note', '備註', 'text'),
     ],
   },
   {

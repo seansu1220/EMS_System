@@ -4,6 +4,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { useDatasets } from '../hooks/useDatasets';
 import { visibleFields } from '../lib/datasetValue';
 import type { Dataset } from '../types/dataset';
+import { TenderSection } from '../components/tender/TenderSection';
 import { Badge, Button, CenteredSpinner, ErrorBanner, INPUT_CLASS } from '../components/ui';
 
 const NO_GROUP_LABEL = '未分類';
@@ -104,6 +105,7 @@ export function DatasetsPage() {
           </div>
         </section>
       ))}
+      <TenderSection canShowArchived />
     </div>
   );
 }

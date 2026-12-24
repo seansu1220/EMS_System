@@ -25,7 +25,10 @@ import { COLLECTIONS } from '../config/constants';
 import { DATASET_LIMITS, PERCENT_UNIT } from '../config/datasets';
 import type { AppUser } from '../types/user';
 import { suggestLayout } from '../lib/datasetReport';
+import { cellChangePaths } from '../lib/datasetSource';
 import type {
+  CellSource,
+  CellVersion,
   Dataset,
   DatasetDraft,
   DatasetField,
@@ -59,6 +62,8 @@ function mapFields(raw: unknown): DatasetField[] {
     formula: field.formula ?? null,
     // v1.48 的表沒有這個設定，照當時的預設：百分比算平均、其餘合計。
     aggregation: field.aggregation ?? (field.unit === PERCENT_UNIT ? 'average' : 'sum'),
+    target: field.target ?? null,
+    targetDirection: field.targetDirection ?? 'atLeast',
     hidden: field.hidden ?? false,
   }));
 }
@@ -84,12 +89,19 @@ function mapDataset(id: string, data: DocumentData): Dataset {
   };
 }
 
+/** 一筆資料的內容、來源與歷史；v1.49 以前的資料沒有後兩項。 */
+const readCells = (data: DocumentData) => ({
+  values: (data.values as RecordValues | undefined) ?? {},
+  sources: (data.sources as Record<string, CellSource> | undefined) ?? {},
+  history: (data.history as Record<string, CellVersion[]> | undefined) ?? {},
+});
+
 function mapRecord(snapshot: DocumentSnapshot<DocumentData>): DatasetRecord {
   // 剛送出、伺服器還沒回時間的那一瞬間先用本機估計值，排序才不會跳動。
   const data = snapshot.data({ serverTimestamps: 'estimate' }) ?? {};
   return {
     id: snapshot.id,
-    values: (data.values as RecordValues | undefined) ?? {},
+    ...readCells(data),
     rowOrder: typeof data.rowOrder === 'number' ? data.rowOrder : 0,
     createdBy: data.createdBy ?? '',
     createdByName: data.createdByName ?? '',
@@ -234,7 +246,10 @@ export async function addDatasetRecords(
   }
 }
 
-/** 修改一筆資料；values 為整份內容（含已移除欄位原本的值）。 */
+/**
+ * 修改一筆資料；values 為整份內容（含已移除欄位原本的值）。
+ * 改到的數字換成新來源（這裡沒有問輸出日期，記為沒註明），原本的留進歷史。
+ */
 export async function updateDatasetRecord(
   datasetId: string,
   recordId: string,
@@ -242,40 +257,63 @@ export async function updateDatasetRecord(
   user: AppUser,
 ): Promise<void> {
   try {
-    const batch = writeBatch(db);
-    batch.update(doc(recordsRef(datasetId), recordId), {
-      values,
-      updatedByName: user.displayName,
-      updatedAt: serverTimestamp(),
+    const ref = doc(recordsRef(datasetId), recordId);
+    await runTransaction(db, async (transaction) => {
+      const saved = readCells((await transaction.get(ref)).data() ?? {});
+      const changedNumbers = Object.fromEntries(
+        Object.entries(values).filter(([id, value]) =>
+          (typeof value === 'number' || typeof saved.values[id] === 'number') && value !== (saved.values[id] ?? null)),
+      );
+      const others = Object.fromEntries(
+        Object.entries(values).filter(([id]) => !(id in changedNumbers)).map(([id, value]) => [`values.${id}`, value]),
+      );
+      transaction.update(ref, {
+        ...others,
+        ...cellChangePaths(saved, changedNumbers, newSource({ asOf: '', purpose: '' }, user)),
+        ...recordStamp(user),
+      });
+      transaction.update(datasetRef(datasetId), recordTouch(user));
     });
-    batch.update(datasetRef(datasetId), recordTouch(user));
-    await batch.commit();
   } catch (error) {
     throw serviceError('修改資料', 'updateDatasetRecord', error);
   }
 }
 
-/** 在一次交易裡寫入一批月份：寫之前先看新月份是不是已經有人建好，有就改成只更新填到的格子。 */
-async function commitMonthWrites(datasetId: string, writes: readonly MonthWrite[], user: AppUser): Promise<void> {
+/** 登錄時註明的來源；登錄者與時間由系統補上。 */
+export type SourceInput = Pick<CellSource, 'asOf' | 'purpose'>;
+
+const newSource = ({ asOf, purpose }: SourceInput, user: AppUser): CellSource =>
+  ({ asOf, purpose, byName: user.displayName, at: new Date().toISOString() });
+
+const recordStamp = (user: AppUser) => ({ updatedByName: user.displayName, updatedAt: serverTimestamp() });
+
+/** 在一次交易裡寫入一批月份：先讀目前的內容，已有的月份只更新填到的格子並把舊數字留進歷史。 */
+async function commitMonthWrites(
+  datasetId: string,
+  writes: readonly MonthWrite[],
+  source: CellSource,
+  user: AppUser,
+): Promise<void> {
   const targets = writes.map((write) => ({ ...write, ref: doc(recordsRef(datasetId), write.recordId) }));
   await runTransaction(db, async (transaction) => {
-    const createdMeanwhile = await Promise.all(
-      targets.map(async ({ isNew, ref }) => isNew && (await transaction.get(ref)).exists()),
-    );
-    const stamp = { updatedByName: user.displayName, updatedAt: serverTimestamp() };
-    targets.forEach(({ isNew, ref, values }, index) => {
-      if (isNew && !createdMeanwhile[index]) {
+    const snapshots = await Promise.all(targets.map(({ ref }) => transaction.get(ref)));
+    targets.forEach(({ isNew, ref, values, timeFieldId }, index) => {
+      const snapshot = snapshots[index];
+      const { [timeFieldId]: month, ...numbers } = values;
+      if (!snapshot.exists()) {
+        if (!isNew) throw new Error('這個月份的資料剛被刪除，請重新填一次');
         transaction.set(ref, {
-          values,
+          values: { ...numbers, [timeFieldId]: month },
+          sources: Object.fromEntries(Object.keys(numbers).map((id) => [id, source])),
+          history: {},
           rowOrder: 0,
           createdBy: user.uid,
           createdByName: user.displayName,
           createdAt: serverTimestamp(),
-          ...stamp,
+          ...recordStamp(user),
         });
       } else {
-        const changes = Object.fromEntries(Object.entries(values).map(([id, value]) => [`values.${id}`, value]));
-        transaction.update(ref, { ...changes, ...stamp });
+        transaction.update(ref, { ...cellChangePaths(readCells(snapshot.data()), numbers, source), ...recordStamp(user) });
       }
     });
     transaction.update(datasetRef(datasetId), recordTouch(user));
@@ -289,18 +327,20 @@ async function commitMonthWrites(datasetId: string, writes: readonly MonthWrite[
 export async function saveMonthWrites(
   datasetId: string,
   writes: readonly MonthWrite[],
+  sourceInput: SourceInput,
   user: AppUser,
 ): Promise<void> {
+  const source = newSource(sourceInput, user);
   try {
     for (let start = 0; start < writes.length; start += DATASET_LIMITS.writeBatchSize) {
       const chunk = writes.slice(start, start + DATASET_LIMITS.writeBatchSize);
       try {
-        await commitMonthWrites(datasetId, chunk, user);
+        await commitMonthWrites(datasetId, chunk, source, user);
       } catch (error) {
         // 確認完到寫入之間剛好被別人建好那個月，規則會當成竄改建立者而拒絕；重來一次就會走更新。
         const mayHaveRaced = (error as FirestoreError).code === 'permission-denied' && chunk.some(({ isNew }) => isNew);
         if (!mayHaveRaced) throw error;
-        await commitMonthWrites(datasetId, chunk, user);
+        await commitMonthWrites(datasetId, chunk, source, user);
       }
     }
   } catch (error) {

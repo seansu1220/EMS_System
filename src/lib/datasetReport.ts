@@ -243,7 +243,12 @@ export function planMonthWrites(
     if (existing.length > 1) {
       throw new Error(`${formatPeriod(month)}有 ${existing.length} 筆資料，請到「資料」分頁修改或刪掉多的`);
     }
-    if (existing.length === 1) return { recordId: existing[0].id, isNew: false, values };
-    return { recordId: newMonthRecordId(month, usedIds), isNew: true, values: { ...values, [timeField.id]: month } };
+    if (existing.length === 1) return { recordId: existing[0].id, isNew: false, timeFieldId: timeField.id, values };
+    return {
+      recordId: newMonthRecordId(month, usedIds),
+      isNew: true,
+      timeFieldId: timeField.id,
+      values: { ...values, [timeField.id]: month },
+    };
   });
 }

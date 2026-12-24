@@ -1034,6 +1034,24 @@ await check('成員不可刪除數據表', assertFails(deleteDoc(doc(member, 'da
 await check('管理員可刪除資料', assertSucceeds(deleteDoc(doc(admin, 'datasets/ds-1/records/r-1'))));
 await check('管理員可刪除數據表', assertSucceeds(deleteDoc(doc(admin, 'datasets/ds-1'))));
 
+// ── 標案（v1.50）──
+const tender = (ownerUid, extra = {}) => ({
+  name: '救護耗材採購', note: '', archived: false, ownerUid, createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+  years: { 2026: { budget: 1200000, extensionYears: 1, milestones: {}, expenses: {} } }, ...extra,
+});
+await check('成員可新增標案', assertSucceeds(setDoc(doc(member, 'tenders/t-1'), tender('member-uid'))));
+await check('不可冒名新增標案', assertFails(setDoc(doc(member, 'tenders/t-2'), tender('admin-uid'))));
+await check('標案不可沒有名稱', assertFails(setDoc(doc(member, 'tenders/t-2'), tender('member-uid', { name: '' }))));
+await check('標案的年度必須是對照表', assertFails(setDoc(doc(member, 'tenders/t-2'), tender('member-uid', { years: [] }))));
+await check('成員可記核銷', assertSucceeds(updateDoc(doc(member, 'tenders/t-1'), { 'years.2026.expenses.e1': { date: '2026-03-01', amount: 5000, note: '' } })));
+await check('不可改掉標案建立者', assertFails(updateDoc(doc(member, 'tenders/t-1'), { ownerUid: 'admin-uid' })));
+await check('成員可列出標案', assertSucceeds(getDocs(collection(member, 'tenders'))));
+await check('解鎖專用帳號讀不到標案', assertFails(getDocs(collection(unlocker, 'tenders'))));
+await check('解鎖專用帳號不可新增標案', assertFails(setDoc(doc(unlocker, 'tenders/t-3'), tender('unlocker-uid'))));
+await check('待審核者讀不到標案', assertFails(getDoc(doc(pending, 'tenders/t-1'))));
+await check('成員不可刪除標案', assertFails(deleteDoc(doc(member, 'tenders/t-1'))));
+await check('管理員可刪除標案', assertSucceeds(deleteDoc(doc(admin, 'tenders/t-1'))));
+
 // ── 7. 未登入者 ──
 const anon = testEnv.unauthenticatedContext().firestore();
 await check('未登入者不可讀業務', assertFails(getDoc(doc(anon, 'tasks/task-1'))));

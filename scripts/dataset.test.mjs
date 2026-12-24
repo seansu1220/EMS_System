@@ -8,7 +8,7 @@ import { build } from 'esbuild';
 
 const bundled = await build({
   stdin: {
-    contents: ['datasetValue', 'datasetPaste', 'datasetStats', 'datasetReport'].map((name) => `export * from './src/lib/${name}';`).join('\n')
+    contents: ['datasetValue', 'datasetPaste', 'datasetStats', 'datasetReport', 'datasetSource', 'datasetSummary', 'tenderLogic'].map((name) => `export * from './src/lib/${name}';`).join('\n')
       + "\nexport * from './src/config/datasets';",
     resolveDir: process.cwd(),
     loader: 'ts',
@@ -22,7 +22,7 @@ const lib = await import(`data:text/javascript;base64,${Buffer.from(bundled.outp
 
 const rateFields = lib.DATASET_TEMPLATES.find((each) => each.id === 'monthly-rate').fields;
 const squadFields = lib.DATASET_TEMPLATES.find((each) => each.id === 'squad-monthly').fields;
-const recordsOf = (list) => list.map((values, index) => ({ id: `r${index}`, values, rowOrder: index, createdAt: '2026-01-01' }));
+const recordsOf = (list) => list.map((values, index) => ({ id: `r${index}`, values, sources: {}, history: {}, rowOrder: index, createdAt: '2026-01-01' }));
 const config = (changes) => ({ measure: 'count', aggregation: 'sum', groupBy: 'month', timeUnit: 'month', splitBy: null, ...changes });
 
 test('月份與日期接受民國、西元各種寫法，不合理的不收', () => {
@@ -166,7 +166,11 @@ test('欄位檢查', () => {
 });
 
 const emsFields = lib.DATASET_TEMPLATES.find((each) => each.id === 'ems-indicators').fields;
-const tenderFields = lib.DATASET_TEMPLATES.find((each) => each.id === 'tender').fields;
+/** v1.49 的「標案」範本（v1.50 拿掉了，線上可能還有當時建的表）。 */
+const tenderFields = [
+  ['year', '年度', 'year'], ['title', '標案名稱', 'text'], ['budget', '經費', 'number'],
+  ['startDate', '開始日', 'date'], ['endDate', '結束日', 'date'], ['status', '進度', 'select'], ['vendor', '廠商', 'text'],
+].map(([id, name, type]) => ({ ...lib.createField(type, name), id }));
 const today = new Date(2026, 11, 24);
 
 test('年度欄位：各種寫法、依年分組、篩選', () => {
@@ -226,8 +230,8 @@ test('總表填數字：有那個月就改、沒有就新建、重複的月份�
     { month: '2026-02', fieldId: 'ekg', value: null },
   ]);
   assert.deepEqual(writes, [
-    { recordId: 'r0', isNew: false, values: { stemi: 4 } },
-    { recordId: 'month-2026-02', isNew: true, values: { stemi: 5, ekg: null, month: '2026-02' } },
+    { recordId: 'r0', isNew: false, timeFieldId: 'month', values: { stemi: 4 } },
+    { recordId: 'month-2026-02', isNew: true, timeFieldId: 'month', values: { stemi: 5, ekg: null, month: '2026-02' } },
   ]);
   // 那個 ID 的資料後來被改成別的月份：不能覆蓋它。
   const moved = [{ ...records[0], id: 'month-2026-02' }];
@@ -249,4 +253,131 @@ test('座標軸刻度整齊且涵蓋資料', () => {
     const { min, max, ticks } = lib.chartScale(values, zero);
     assert.ok(values.every((value) => value >= min && value <= max) && max > min && ticks.length >= 2, JSON.stringify(values));
   }
+});
+
+const source = (asOf, purpose = '') => ({ asOf, purpose, byName: '測試', at: '2026-08-03T00:00:00Z' });
+
+test('去年同期：只比兩年都有記的月份；比率用合計相除', () => {
+  const records = recordsOf([
+    { month: '2025-01', ohca: 10, ohcaSurvival: 1, stemi: 5 }, { month: '2025-02', ohca: 10, ohcaSurvival: 1, stemi: 5 },
+    { month: '2025-12', ohca: 90, ohcaSurvival: 9, stemi: 99 },
+    { month: '2026-01', ohca: 10, ohcaSurvival: 2, stemi: 8 }, { month: '2026-02', ohca: 30, ohcaSurvival: 6, stemi: 7 },
+    { month: '2026-03', stemi: 100 },
+  ]);
+  const range = { start: '2026-01', end: '2026-12' };
+  const compare = (id) => lib.compareWithLastYear(emsFields, records, range, emsFields.find((field) => field.id === id));
+  const stemi = compare('stemi');
+  assert.deepEqual([stemi.current, stemi.previous, stemi.difference, stemi.percent, stemi.isPartial], [15, 10, 5, 50, true]);
+  const rate = compare('ohcaRate');
+  assert.deepEqual([rate.current, rate.previous, rate.isPartial], [20, 10, false]);
+  assert.equal(lib.describeDifference(emsFields.find((field) => field.id === 'ohcaRate'), rate), '增加 10.0 個百分點');
+  assert.equal(compare('ekg'), null);
+  const text = lib.buildReportText(emsFields, records, range);
+  assert.match(text, /STEMI 人數：115 人（只有 3\/12 個月有資料；以兩年都有記的 2 個月比，15 人對去年 10 人，增加 5（50\.0%））/);
+});
+
+test('目標：合計的依有記的月數放大，比率直接比，最多不超過反過來判斷', () => {
+  const stemi = { ...emsFields.find((field) => field.id === 'stemi'), target: 5 };
+  assert.deepEqual(lib.evaluateTarget(stemi, { value: 14, recordedMonths: 3 }), { goal: 15, met: false });
+  const rate = { ...emsFields.find((field) => field.id === 'ohcaRate'), target: 10 };
+  assert.deepEqual(lib.evaluateTarget(rate, { value: 12, recordedMonths: 3 }), { goal: 10, met: true });
+  assert.equal(lib.evaluateTarget({ ...rate, targetDirection: 'atMost' }, { value: 12, recordedMonths: 3 }).met, false);
+  assert.equal(lib.evaluateTarget({ ...rate, target: null }, { value: 12, recordedMonths: 3 }), null);
+});
+
+test('數字來源：改掉的留進歷史、沒變的不留、當月未過完會標出來', () => {
+  const first = source('2026-07-20', '局務會報');
+  const next = source('2026-08-03', '年度統計');
+  const saved = { values: { stemi: 9, ekg: 5 }, sources: { stemi: first }, history: {} };
+  const paths = lib.cellChangePaths(saved, { stemi: 11, ekg: 5, ohca: 3 }, next);
+  assert.deepEqual(paths['history.stemi'], [{ value: 9, source: first }]);
+  assert.deepEqual([paths['values.stemi'], paths['sources.stemi'], paths['sources.ekg']], [11, next, next]);
+  assert.ok(!('history.ekg' in paths) && !('history.ohca' in paths));
+  assert.equal(lib.isProvisional('2026-07', first), true);
+  assert.equal(lib.isProvisional('2026-07', next), false);
+  assert.equal(lib.isProvisional('2026-07', null), false);
+  assert.equal(lib.describeMonths(['2026-05', '2025-12', '2026-01', '2026-02']), '114/12～115/2、115/5');
+});
+
+test('來源整理成一批一行，自動計算的不重複列', () => {
+  const batch = source('2026-08-03', '局務會報');
+  const records = recordsOf([{ month: '2026-01', stemi: 1, ekg: 2 }, { month: '2026-02', stemi: 3, ekg: 4 }])
+    .map((record) => ({ ...record, sources: { stemi: batch, ekg: batch } }));
+  records[1].sources = { stemi: batch };
+  const lines = lib.summarizeSources(lib.sourcedCells(emsFields, records, lib.reportFields(emsFields), { start: '2026-01', end: '2026-12' }));
+  assert.deepEqual(lines.map((line) => `${line.title}｜${line.detail}`), [
+    '115/08/03 輸出（局務會報）｜STEMI 人數 115/1～115/2；12 導程心電圖 115/1',
+    '沒有註明輸出日期｜12 導程心電圖 115/2',
+  ]);
+});
+
+const tenderYear = (changes = {}, dates = {}) => {
+  const draft = lib.createYearDraft('2026');
+  return { ...draft, expenses: [], milestones: draft.milestones.map((each) => ({ ...each, date: dates[each.id] ?? '' })), ...changes };
+};
+
+test('標案金額：核銷率、剩餘、超支、沒填預算', () => {
+  const expenses = [{ amount: 300 }, { amount: 400 }];
+  assert.deepEqual(lib.moneyOf({ budget: 1000, expenses }), { budget: 1000, spent: 700, remaining: 300, spentPercent: 70 });
+  assert.equal(lib.moneyOf({ budget: 500, expenses }).remaining, -200);
+  assert.deepEqual(lib.moneyOf({ budget: null, expenses }), { budget: null, spent: 700, remaining: null, spentPercent: null });
+});
+
+test('標案時間：履約進度、下一個日期、後擴最晚到哪天', () => {
+  const year = tenderYear({ extensionYears: 2 }, { award: '2026-01-10', start: '2026-02-01', end: '2026-02-10' });
+  assert.deepEqual(lib.progressOf(year, '2026-02-05'), { totalDays: 10, elapsedDays: 5, percent: 50 });
+  assert.equal(lib.progressOf(year, '2026-01-01').elapsedDays, 0);
+  assert.equal(lib.progressOf(year, '2027-01-01').percent, 100);
+  const next = lib.nextMilestone(year, '2026-02-05');
+  assert.deepEqual([next.milestone.id, next.days], ['end', 5]);
+  assert.equal(lib.nextMilestone(year, '2026-03-01'), null);
+  assert.equal(lib.describeExtension(year), '有後擴，最多 2 年，最晚可到 117/02/10');
+  assert.equal(lib.describeExtension(tenderYear({ extensionYears: 1 }, { end: '2028-02-29' })), '有後擴，最多 1 年，最晚可到 118/02/28');
+  assert.equal(lib.describeExtension(tenderYear()), null);
+});
+
+test('標案時間軸：照間隔排、太近的換排、今天太遠就不畫', () => {
+  const year = tenderYear({}, { notice: '2026-01-01', award: '2026-01-05', start: '2026-02-01', end: '2026-12-31' });
+  const timeline = lib.buildTimeline(year, '2026-07-01');
+  assert.deepEqual(timeline.points.map((point) => point.id), ['notice', 'award', 'start', 'end']);
+  assert.equal(timeline.laneCount, 1);
+  const labels = timeline.points.map((point) => point.labelPosition);
+  assert.ok(labels.every((each, index) => each >= 6.5 && each <= 93.5 && (index === 0 || each - labels[index - 1] >= 13 - 1e-9)), String(labels));
+  const crowded = { ...year, milestones: Array.from({ length: 10 }, (_unused, index) => ({ id: `m${index}`, name: `第 ${index} 批`, date: `2026-12-${10 + index}` })) };
+  const spread = lib.buildTimeline(crowded, '2026-01-01');
+  assert.equal(spread.laneCount, 2);
+  for (const lane of [0, 1]) {
+    const inLane = spread.points.filter((point) => point.lane === lane).map((point) => point.labelPosition);
+    assert.ok(inLane.every((each, index) => each >= 6.5 - 1e-9 && each <= 93.5 && (index === 0 || each - inLane[index - 1] >= 13 - 1e-9)), String(inLane));
+  }
+  assert.ok(timeline.todayPosition > 45 && timeline.todayPosition < 55);
+  assert.ok(timeline.points.every(({ position }) => position >= 0 && position <= 100));
+  assert.equal(lib.buildTimeline(year, '2029-01-01').todayPosition, null);
+  assert.equal(lib.buildTimeline(tenderYear(), '2026-07-01'), null);
+  const single = lib.buildTimeline(tenderYear({}, { end: '2026-07-01' }), '2026-07-01');
+  assert.equal(single.points[0].position, 50);
+});
+
+test('標案檢查與加新年度', () => {
+  assert.match(lib.validateTender(' ', tenderYear()), /名稱/);
+  assert.match(lib.validateTender('甲', tenderYear({}, { start: '2026-05-01', end: '2026-04-01' })), /還早/);
+  assert.equal(lib.validateTender('甲', tenderYear()), null);
+  const custom = tenderYear({ milestones: [...tenderYear().milestones, { id: 'x1', name: '第 1 批驗收', date: '2026-06-01' }] });
+  assert.deepEqual(lib.createYearDraft('2027', custom).milestones.at(-1), { id: 'x1', name: '第 1 批驗收', date: '' });
+});
+
+test('舊標案清單轉換：同名合併、年度分開、其他內容進備註', () => {
+  const dataset = { fields: tenderFields };
+  assert.equal(lib.isLegacyTenderList(dataset), true);
+  assert.equal(lib.isLegacyTenderList({ fields: emsFields }), false);
+  const converted = lib.convertLegacyTenders(dataset, recordsOf([
+    { year: '2025', title: 'AED', budget: 100, startDate: '2025-01-15' },
+    { year: '2026', title: 'AED', budget: '約 120', endDate: '2026-12-31', vendor: '甲公司' },
+    { year: '2026', title: 'AED', budget: 5 },
+    { title: '救護車', startDate: '2024-03-01' },
+  ]), '2026');
+  assert.deepEqual(converted.map((each) => [each.name, each.years.map((year) => [year.year, year.budget])]),
+    [['AED', [['2025', 100], ['2026', null]]], ['救護車', [['2024', null]]]]);
+  assert.equal(converted[0].years[1].milestones.find((each) => each.id === 'end').date, '2026-12-31');
+  assert.equal(converted[0].note, '115 年度　經費：約 120；廠商：甲公司\n115 年度　另一筆：5');
 });

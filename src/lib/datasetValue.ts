@@ -263,6 +263,8 @@ export function createField(type: DatasetFieldType = 'number', name = ''): Datas
     options: [],
     formula: type === 'computed' ? { operation: 'percent', leftFieldId: '', rightFieldId: '' } : null,
     aggregation: 'sum',
+    target: null,
+    targetDirection: 'atLeast',
     hidden: false,
   };
 }

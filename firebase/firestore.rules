@@ -143,6 +143,26 @@ service cloud.firestore {
       }
     }
 
+    // ── 標案（v1.50 起）：業務人員共用；只有管理員可刪除整案 ──
+    // 年度、日期、核銷都在同一份文件的 years 對照表裡，規則只檢查外框。
+    // ⚠️ 名稱長度與年度數上限須與 src/config/tenders.ts 的 TENDER_LIMITS 一致。
+    function tenderShapeValid() {
+      return request.resource.data.name is string
+        && request.resource.data.name.size() >= 1
+        && request.resource.data.name.size() <= 80
+        && request.resource.data.years is map
+        && request.resource.data.years.size() <= 40;
+    }
+
+    match /tenders/{tenderId} {
+      allow read: if isStaff();
+      allow create: if isCreatingOwn() && tenderShapeValid();
+      allow update: if isStaff()
+        && tenderShapeValid()
+        && request.resource.data.ownerUid == resource.data.ownerUid;
+      allow delete: if isAdmin();
+    }
+
     // ── 國定假日（辦公日曆表）：業務人員可讀（首頁天數計算要用），
     //    但只有管理員能匯入/刪除——這份資料會改變所有人看到的剩餘天數。
     match /holidays/{year} {

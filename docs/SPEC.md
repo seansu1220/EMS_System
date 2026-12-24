@@ -1,6 +1,7 @@
 # 救護科業務管理系統 規格書（SPEC）
 
-> 版本：v1.49.0　建立日期：2026-07-22　最後更新：2026-12-24
+> 版本：v1.50.0　建立日期：2026-07-22　最後更新：2026-12-24
+> v1.50.0：**標案改成卡片**（使用者 2026-12-24：不要一筆一筆填標案名稱、進度，要看歷年預算、核銷進度、重大日期的時間條與金額比較）——一案一張卡片，依年度記預算、逐筆核銷、重大日期與後擴，新增 `tenders` 集合（見 2.12、3）；**救護數據改以摘要呈現**：目前多少、跟去年同期比、走勢、目標，每個數字記下哪天輸出與當初用途、改掉的舊數字也留著，可複製表格、文字、圖貼進報告（見 2.2、2.11）
 > v1.49.0：**數據直接顯示在首頁**（使用者 2026-12-24 指定：標案的年度、經費、期程與 OHCA 康復出院、STEMI 人數、處置件數要在首頁就看得清楚，可能只記某幾個月，輸出要能選月、季、年或自訂範圍，要方便新增跟方便看）——每月數字以「總表」呈現（一列一項目、一欄一期），首頁直接在格子裡登錄、加項目、切月／季／年／整段、選期間、下載 Excel；標案以「清單」呈現，首頁直接新增與修改；新增「年度」欄位、「救護數據（每月）」與「標案」範本（見 2.2、2.11、3）。安全規則不變
 > v1.48.0：新增**數據紀錄** `/records`（使用者 2026-12-24 指定：要有地方記各種形式不同的數據，能靈活增減、查看使用）——一種數據開一張表，欄位自訂、隨時增減；可直接貼上 Excel 建表；統計與圖表依欄位自動產生；新增 `datasets` 集合與安全規則（見 2.11、3）。手機版導覽列改成獨立一列
 > v1.47.0：PDF 工作區**可以直接放 Word、Excel、文字檔與各種圖片**（使用者 2026-12-10 指定）——.docx、.xlsx／.xlsm／.xls／.ods／.csv、.txt、WebP／GIF／BMP／AVIF／TIFF、iPhone 的 HEIC，加入時**在瀏覽器內**轉成 PDF 頁面（依原檔紙張排版、一頁一頁畫成圖片，文字不能選取），之後跟 PDF 一樣可以排序、塗黑、合併下載；檔案仍不上傳、沒有資料庫或安全規則異動。.doc、PowerPoint 等收不了的會說明怎麼先轉（見 2.10）
@@ -208,9 +209,12 @@ v1.34 起與解鎖專用一樣**只進得去 `/unlock`、`/triage-tags`、`/tool
 
 **中間：數據區**（v1.49 起，`HomeDataSection`，內容見 2.11）
 - 列出設定為「顯示在首頁」且未封存的數據表，總表在前、清單在後；一張都沒有時顯示「新增數據表」的入口。
-- 上方一組期間選單（預設近 12 個月）、月／季／年／整段切換與「下載 Excel」，對首頁所有總表一起生效；下載時一張表一個分頁。
+- 上方一組期間選單（預設近 12 個月）、摘要／月／季／年切換（預設摘要，v1.50）與「下載 Excel」，對首頁所有總表一起生效；下載時一張表一個分頁。
 - 總表卡片按「登錄數字」就地填寫；清單卡片顯示最新 6 筆、前 7 個欄位（`homeListRows`、`homeListFields`），
   「＋ 新增」與點一列修改都用對話框，不離開首頁。清單不受上方期間影響。
+- v1.49 用範本建的標案清單改顯示「轉成標案卡片」：同名合成一案、依年度分開，沒有對應位置的內容併入備註，原表封存（資料都還在）。
+
+**標案區**（v1.50 起，`TenderSection`，見 2.12）：未封存的標案一案一張卡片。
 
 **下方：業務列表**
 - 屬性頁籤：「全部」+ 各屬性（依 sortOrder 排序），點選切換篩選。
@@ -750,12 +754,12 @@ Excel 讀檔 `lib/pdfConvertSheetRead.ts`／整理成表格的純函式 `lib/pdf
 - **貼上 Excel**：略過最上面的大標題（只有一格有字的列）、空白欄列與「合計／總計／小計」列（留著會讓統計變兩倍）；
   欄位種類依內容猜，九成以上符合就算（`TYPE_INFERENCE_MIN_RATIO`），少數看不懂的照原文保留。
   案號、`001` 這種轉成數字會失真的一律當文字。`件數（件）` 自動拆成名稱與單位。
-- **範本**（`DATASET_TEMPLATES`）：救護數據（每月）（OHCA 康復出院、STEMI 人數、12 導程心電圖，v1.49）、
-  標案（年度、標案名稱、經費、開始日、結束日、進度、廠商、備註，v1.49）、每月達成率、各分隊每月數據、事件／活動紀錄、自己設定欄位。
+- **範本**（`DATASET_TEMPLATES`）：救護數據（每月）（OHCA 件數、OHCA 康復出院、自動算的康復出院率、STEMI 人數、12 導程心電圖）、
+  每月達成率、各分隊每月數據、事件／活動紀錄、自己設定欄位。
 
 **呈現方式**（`layout`，v1.49）：建表時依欄位猜，之後可在欄位設定改。
 - **總表**：每月登錄的數字。一列一個項目、一欄一期，最右是「整段期間」。
-- **清單**：標案、活動這類，一筆一列。
+- **清單**：活動、會議這類，一筆一列。
 - 「顯示在首頁」（`pinned`）預設開啟；貼上建表超過 300 筆時預設不開（首頁每次打開都要讀一遍）。
 
 **欄位種類**：數字（可設單位、各月數字怎麼合併）、月份、年度（v1.49）、日期、選項、文字、是／否、**自動計算**（用兩個數字欄位算百分比、相除、相加、相減，不存進資料庫）。
@@ -766,14 +770,28 @@ Excel 讀檔 `lib/pdfConvertSheetRead.ts`／整理成表格的純函式 `lib/pdf
 - 換種類時不轉換舊資料，**讀取時才依目前種類解讀**（`readCell`）；看不懂的內容照原文顯示、標黃色、不列入統計。
 - 選項欄輸入清單沒有的內容也可以，資料裡出現過的會自動列進選單。
 
-**總表**（首頁與 `?tab=report` 共用 `PeriodReportTable`，v1.49）：
-- 可看月、季、年、整段。數字欄依欄位設定合併（合計／平均／最大／最小，百分比預設平均，非合計者在名稱旁註明），
+**摘要**（首頁與 `?tab=report` 預設，`ReportSummary`，v1.50）：一列一個項目——這段期間的數字、跟去年同期比、走勢線、是否達標、資料到哪個月與來源。
+- **去年同期只比兩年都有記的月份**：今年記到 7 月就只跟去年 1～7 月比；今年有些月份去年沒記時註明「只比 ○～○」。比率的增減寫「百分點」。
+  記到哪一天的事件類資料則整段直接比（某月沒有就是真的沒發生）。
+- **目標**（欄位設定，至少／最多）：合計的項目設的是每月目標，依實際有記的月數放大；比率、平均直接比。
+- 點項目名稱看細節：這段期間與去年同期的走勢圖、目標線，以及每個月數字的來源與改之前的數字；圖可以複製成圖片。
+
+**數字的來源與可信度**（v1.50）：登錄時先填「這批數字是哪天輸出的」（預設今天）與「用途」，之後填的每一格都記下來。
+- 改掉的數字留在歷史（每格最多 20 個），連同當時的輸出日期與用途。數字沒變就只更新來源。
+- 輸出日期還在那個月裡面時，標示「還沒滿月就輸出，可能不完整」。
+- 自動計算的項目取兩個來源數字中較舊的那個；從「資料」分頁修改的數字，來源記為沒有註明。
+- 總表下方「資料來源」一批一行；下載的 Excel 另有「資料來源」分頁（含改之前的數字）與匯出時間。
+
+**複製**（v1.50）：「複製表格」貼到 Word、Excel、簡報仍是表格；「複製文字」是一項一行的說明（含去年同樣月份、目標、來源）。
+
+**分期表格**（首頁與 `?tab=report` 共用 `PeriodReportTable`，v1.49；外層 `ReportPanel` 決定顯示摘要或表格）：
+- 可看月、季、年。數字欄依欄位設定合併（合計／平均／最大／最小，百分比預設平均，非合計者在名稱旁註明），
   自動計算的比率先各自合計再相除。
 - 只記了部分月份時照實標示：該格下方寫「2/3 個月」；期間頭尾不滿一季／一年時，欄名註明實際月份。沒記是「—」，不是 0。
 - **登錄**（`canEditReport`：主要時間欄是月份、且沒有「選項」欄位的表）：固定以月分欄，每格直接打字，離開格子就存；
   Enter 往下、Tab 往右、Esc 還原；可從 Excel 貼上一整塊（空白格不動原本的數字）。
   看不懂或沒存成功的格子標紅並保留內容。同一個月有兩筆以上時該欄不能填，要到「資料」分頁處理。
-  表格下方可直接加新項目（名稱、單位），不必進欄位設定。
+  表格下方可直接加新項目（數字，或選兩個數字自動算的比率），不必進欄位設定。
 - **一個月只有一筆**：新月份的文件 ID 固定為 `month-YYYY-MM`（被別的月份用掉時加編號）。存檔在畫面上逐筆排隊，
   寫入以交易進行並先確認該月是否已建立，已有就只更新填到的格子——連續快速填、兩個人同時填同一個新月份都不會互相蓋掉或變兩筆。
 - 欄位多到要捲動時，項目與「整段期間」固定在兩側，並停在最近有記的那一期。
@@ -797,7 +815,28 @@ Excel 讀檔 `lib/pdfConvertSheetRead.ts`／整理成表格的純函式 `lib/pdf
 貼上區提醒**不可放病患個資**；這只是提醒，系統無法辨識內容。
 
 模組：`types/dataset`、`config/datasets`、`lib/datasetValue`（解讀與欄位檢查）、`lib/datasetPaste`（貼上解析）、
-`lib/datasetStats`（篩選、排序、統計）、`lib/datasetReport`（期間、總表彙總、登錄寫入規劃，v1.49）皆為純函式，測試為 `npm run test:dataset`。
+`lib/datasetStats`（篩選、排序、統計）、`lib/datasetReport`（期間、總表彙總、登錄寫入規劃，v1.49）、
+`lib/datasetSource`（來源與歷史，v1.50）、`lib/datasetSummary`（摘要、去年同期、目標、複製內容，v1.50）皆為純函式，測試為 `npm run test:dataset`。
+
+### 2.12 標案（v1.50 起）
+
+首頁與 `/records` 下方共用 `TenderSection`；`/records` 可另外勾選看封存的。權限同業務：業務人員共用，**刪除整案僅管理員**。
+
+**一案一張卡片**（`TenderCard`，可收合，收合狀態記在該台電腦的瀏覽器）：
+- **歷年金額**：一年一條，淺色是預算、深色是已核銷，各年用同一個比例；超支改紅色。點一條切換到那一年，預設看今年。
+- **進度比較**：「履約時間走了多少」與「已核銷多少」上下對齊；核銷落後 20 個百分點以上（`TENDER_LAG_PERCENT`）時提醒。
+- **時間軸**：重大日期照實際間隔排開，標出今天與履約期間；日期太近時標籤往旁邊挪開並用線連回。手機改成直的一列一個日期。
+  今天離所有日期超過 120 天時不畫進來，避免把日期擠在一起。
+- 標題旁顯示下一個日期與剩幾天，30 天內改用醒目顏色。
+
+**新增與修改**：只有標案名稱必填，其他知道的先填。
+- 固定日期：招標公告、決標、履約開始、履約期限（`TENDER_MILESTONES`）；其他自己加（例：第 1 批驗收）。
+- 後擴：還不確定／沒有／有，最多幾年（1～10）；有履約期限時算出最晚可到哪一天。
+- 「＋ 年度」加新的一年（或補以前年度的預算），自己加的日期名稱會沿用、日期留空。
+- 「記核銷」逐筆記日期、金額、說明；記錯可刪除重記。
+
+**下載 Excel**：歷年金額、重大日期、核銷明細三個分頁。
+模組：`types/tender`、`config/tenders`、`lib/tenderLogic`（純函式，測試併在 `npm run test:dataset`）、`services/tenderService`、`services/tenderExport`。
 
 ---
 
@@ -841,12 +880,16 @@ Excel 讀檔 `lib/pdfConvertSheetRead.ts`／整理成表格的純函式 `lib/pdf
   （1970-01-01 是星期四，這樣剛好每個週一跳號；前端 `triageTagWeekIndex()` 與規則 `triageWeekIndex()` 同算法）。
   `lastStartSerial` 記最後一次加量的那張領取紀錄起始號，給安全規則核對用。
 
-- `datasets/{id}`（v1.48 新增）：{ name, group（分類）, description, fields[]（{id, name, type, unit, options[], formula（{operation, leftFieldId, rightFieldId} 或 null）, aggregation（合併多月時 sum／average／max／min，v1.49）, hidden}）,
+- `datasets/{id}`（v1.48 新增）：{ name, group（分類）, description, fields[]（{id, name, type, unit, options[], formula（{operation, leftFieldId, rightFieldId} 或 null）, aggregation（合併多月時 sum／average／max／min，v1.49）, target、targetDirection（目標，`atLeast`／`atMost`，v1.50）, hidden}）,
   layout（`report`／`list`，v1.49）, pinned（顯示在首頁，v1.49）, archived, defaultStats（{measure, aggregation, groupBy, timeUnit, splitBy} 或 null）, ownerUid, createdAt, updatedAt, lastRecordAt, lastRecordByName }
   ——一張數據表的定義（見 2.11）。資料有新增或修改時同一批寫入 `lastRecordAt`，總覽頁不必讀每一筆。
   v1.48 建的表沒有 layout、pinned、aggregation：讀取時依欄位猜呈現方式、視為顯示在首頁、百分比取平均其餘合計。
 - `datasets/{id}/records/{id}`（v1.48 新增）：{ values（欄位 ID → 文字／數字／是否／null；月份 `YYYY-MM`、年度 `YYYY`、日期 `YYYY-MM-DD`）, rowOrder（同一次貼上的第幾列）,
+  sources（欄位 ID → {asOf 輸出日期, purpose 用途, byName, at}，v1.50）, history（欄位 ID → 改之前的 {value, source}[]，舊到新，v1.50）,
   createdBy, createdByName, createdAt, updatedByName, updatedAt }——一筆資料。自動計算的欄位不存。從總表登錄的新月份，文件 ID 為 `month-YYYY-MM`（v1.49）。
+- `tenders/{id}`（v1.50 新增）：{ name, note, archived, years（`YYYY` → {budget（元）或 null, extensionYears（null 不確定、0 沒有、N 年）,
+  milestones（ID → {name, date, sortOrder}）, expenses（ID → {date, amount, note, createdByName}）}）, ownerUid, createdAt, updatedAt, updatedByName }
+  ——見 2.12。年度、日期、核銷都是對照表而不是陣列，寫入只更新改到的路徑，兩個人同時改不同地方不會互相蓋掉。
 
 ### 安全規則（v1.8 改版）
 - 管理員以 `request.auth.token.email` 比對白名單認定（**不讀資料庫欄位**，避免竄改文件提權）；
@@ -855,6 +898,7 @@ Excel 讀檔 `lib/pdfConvertSheetRead.ts`／整理成表格的純函式 `lib/pdf
   讀取與更新須為 `isStaff()`＝已核准**且不是「解鎖專用」或「救護科管理者」**（v1.17 起；救護科管理者 v1.34 起排除）；
   建立另強制 `ownerUid == request.auth.uid`（記錄建立者）；
   **三者的 delete 皆僅管理員**（v1.8.1 起）。
+- `tenders`（v1.50 起）：讀、建立、更新皆須 `isStaff()`，**刪除僅管理員**；建立者強制為自己且事後不可改；名稱 1～80 字、年度最多 40 個。
 - `datasets` 與 `datasets/{id}/records`（v1.48 起）：讀、建立、更新皆須 `isStaff()`，**刪除僅管理員**；建立者強制為自己且事後不可改；
   資料的 `createdAt` 必須是伺服器時間。欄位由使用者自訂，規則只檢查外框（名稱 1～60 字、欄位 1～60 個、`values` 為 map），不檢查每一格。
 - `holidays`：`isStaff()` 可讀（首頁計算天數要用），**寫入與刪除僅管理員**（v1.12 起）。
@@ -900,7 +944,7 @@ Excel 讀檔 `lib/pdfConvertSheetRead.ts`／整理成表格的純函式 `lib/pdf
 - `users`：本人可讀自己的文件、可改自己的一般欄位，但 **role 與 status 不可自行變更**（不可自我核准/提權）；
   列出全部帳號與變更他人狀態僅限管理員；建立時強制
   `role/status == (管理員 email ? admin/approved : member/pending)`。
-- 規則測試腳本置於 `scripts/rules.test.mjs`，執行 `npm run test:rules`（v1.48 為 **187/187 通過**，含測試用傷票 31 項、PDF 使用紀錄 16 項、數據紀錄 22 項）。
+- 規則測試腳本置於 `scripts/rules.test.mjs`，執行 `npm run test:rules`（v1.50 為 **199/199 通過**，含測試用傷票 31 項、PDF 使用紀錄 16 項、數據紀錄 22 項、標案 12 項）。
   啟動器 `scripts/run-rules-test.mjs` 會自動找出 JDK 21 以上的安裝並只在該次執行插入 PATH——
   因為 firebase-tools 是直接呼叫 PATH 上的 `java`（不看 JAVA_HOME），而本機另有舊版 Java 8 排在前面。
   測試套件 `@firebase/rules-unit-testing` 刻意不列入 devDependencies（避免 peer 版本衝突），
@@ -944,12 +988,12 @@ Excel 讀檔 `lib/pdfConvertSheetRead.ts`／整理成表格的純函式 `lib/pdf
 EMS_System/
 ├─ src/
 │  ├─ types/        task.ts、category.ts、checklistTemplate.ts、user.ts、holiday.ts、
-│  │                unlockRequest.ts、triageTag.ts、pdfTools.ts、pdfToolUsage.ts、dataset.ts（v1.48）
+│  │                unlockRequest.ts、triageTag.ts、pdfTools.ts、pdfToolUsage.ts、dataset.ts（v1.48）、tender.ts（v1.50）
 │  ├─ config/       constants.ts（提醒工作日 7/30/3、工作日星期、預設屬性、集合名稱、ADMIN_EMAILS）、
 │  │                holidays.ts（內建 2026/2027 國定假日清單）、
 │  │                triageTag.ts（測試用傷票的號碼格式、單次上限、分隊名單與每週上限、版面尺寸、色碼）、
 │  │                pdfTools.ts（PDF 工作區的縮圖／大圖尺寸、A4、復原步數、來源色、標記參數、工具列、轉 PDF 小技巧）、
-│  │                datasets.ts（數據紀錄的欄位種類、範本、上限、圖表尺寸，v1.48）、
+│  │                datasets.ts（數據紀錄的欄位種類、範本、上限、圖表尺寸，v1.48）、tenders.ts（標案的固定日期、上限、提醒門檻，v1.50）、
 │  │                localTools.ts（電腦端工具說明清單，僅管理員可見）、liquidationCalc.ts（強平價計算機的預設值與對照表倍數，v1.40）
 │  ├─ lib/          firebase.ts、taskLogic.ts、workday.ts（工作日計算）、holidayCsv.ts（日曆表解析）、
 │  │                recurrence.ts、checklistLogic.ts、permissions.ts、
@@ -960,15 +1004,16 @@ EMS_System/
 │  │                unlockLockLogic.ts（解鎖工單鎖定時段的月份換算與判斷，純函式，v1.32）、
 │  │                userGrouping.ts（使用者管理的分頁與角色分組，v1.36）、revisionCheckLogic.ts（立即比對／匯出的階段判斷與期間計算，v1.37、v1.38）、
 │  │                liquidationCalc.ts（逐倉強平價與所需保證金，純函式，v1.40）、
-│  │                datasetValue.ts、datasetPaste.ts、datasetStats.ts（數據紀錄，純函式，v1.48）、datasetReport.ts（總表，純函式，v1.49）
+│  │                datasetValue.ts、datasetPaste.ts、datasetStats.ts（數據紀錄，純函式，v1.48）、datasetReport.ts（總表，純函式，v1.49）、datasetSource.ts、datasetSummary.ts、tenderLogic.ts（v1.50）
 │  ├─ services/     authService、taskService、categoryService、checklistTemplateService、
-│  │                userService、holidayService、unlockRequestService、unlockPolicyService（v1.32）、revisionCheckService（v1.37）、triageTagService、pdfToolUsageService、datasetService、datasetExport（v1.48）
-│  ├─ hooks/        useAuth、useTasks、useCategories、useChecklistTemplates、useHolidays、usePdfWorkspace、usePdfToolUsage、useDatasets（v1.48）
+│  │                userService、holidayService、unlockRequestService、unlockPolicyService（v1.32）、revisionCheckService（v1.37）、triageTagService、pdfToolUsageService、datasetService、tenderService、tenderExport、workbook（Excel 產檔共用）、clipboard（v1.50）、datasetExport（v1.48）
+│  ├─ hooks/        useAuth、useTasks、useCategories、useChecklistTemplates、useHolidays、usePdfWorkspace、usePdfToolUsage、useDatasets（v1.48）、useTenders（v1.50）
 │  ├─ context/      authContext、AuthProvider
 │  ├─ components/   Layout、ProtectedRoute、ReminderPanel、TaskForm、HolidaySettings、
 │  │                ProgressSection、ChecklistSection、ChecklistTemplateBar、
 │  │                CompletionSection、LocalToolsGuide、PdfUsageLog、UnlockLockPanel（v1.32）、RevisionCheckPanel（v1.37）、RevisionReportPanel（v1.38）、LiquidationCalculator（v1.40）、ui；
-│  │                dataset/（數據紀錄的欄位編輯、表單、表格、篩選、貼上、統計、圖表，v1.48；首頁數據區、總表、期間選單、新增修改對話框，v1.49）、
+│  │                dataset/（數據紀錄的欄位編輯、表單、表格、篩選、貼上、統計、圖表，v1.48；首頁數據區、總表、期間選單、新增修改對話框，v1.49；摘要、走勢圖、項目細節，v1.50）、
+│  │                tender/（標案卡片、時間軸、金額長條、核銷、編輯對話框，v1.50）、
 │  │                pdf/（PdfToolbox 工作區與檔案列、工具列、頁面清單、側邊預覽面板、大圖、下載區、共用元件）
 │  └─ pages/        LoginPage、RegisterPage、PendingApprovalPage、HomePage、NewTaskPage、
 │                   TaskDetailPage、CategoriesPage、ChecklistTemplatesPage、ToolsPage、UsersPage、

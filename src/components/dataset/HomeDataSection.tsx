@@ -8,7 +8,6 @@ import { useAuth } from '../../hooks/useAuth';
 import { useDatasets, useRecordsByDataset } from '../../hooks/useDatasets';
 import { DATASET_LIMITS } from '../../config/datasets';
 import {
-  buildPeriodReport,
   canEditReport,
   canShowReport,
   defaultRangeChoice,
@@ -16,6 +15,8 @@ import {
   pinnedDatasets,
   resolveRange,
 } from '../../lib/datasetReport';
+import { convertLegacyTenders, isLegacyTenderList } from '../../lib/tenderLogic';
+import { importLegacyTenders } from '../../services/tenderService';
 import { yearsInRecords } from '../../lib/datasetStats';
 import { downloadReports } from '../../services/datasetExport';
 import type { AppUser } from '../../types/user';
@@ -24,7 +25,7 @@ import { Button, Card, ErrorBanner } from '../ui';
 import { DatasetRecordDialog } from './DatasetRecordDialog';
 import { DatasetRecordTable } from './DatasetRecordTable';
 import { PeriodRangePicker } from './PeriodRangePicker';
-import { PeriodReportTable } from './PeriodReportTable';
+import { ReportPanel } from './ReportPanel';
 import { ReportUnitTabs } from './ReportUnitTabs';
 
 const isReport = (dataset: Dataset) => dataset.layout === 'report' && canShowReport(dataset.fields);
@@ -36,7 +37,7 @@ export function HomeDataSection() {
   const { recordsById, error: recordsError } = useRecordsByDataset(pinned.map((dataset) => dataset.id));
   const [now] = useState(() => new Date());
   const [choice, setChoice] = useState<RangeChoice>(() => defaultRangeChoice(now));
-  const [unit, setUnit] = useState<ReportUnit>('month');
+  const [unit, setUnit] = useState<ReportUnit>('total');
   const [downloadError, setDownloadError] = useState<string | null>(null);
 
   if (loading || !user) return null;
@@ -53,9 +54,11 @@ export function HomeDataSection() {
       await downloadReports(
         `數據總表_${formatRange(currentRange)}`,
         reports.flatMap((dataset) => {
-          const report = buildPeriodReport(dataset.fields, recordsById[dataset.id] ?? [], currentRange, unit);
-          return report ? [{ dataset, report }] : [];
+          const records = recordsById[dataset.id];
+          return records ? [{ dataset, records }] : [];
         }),
+        currentRange,
+        unit,
       );
     } catch (error) {
       setDownloadError((error as Error).message);
@@ -79,7 +82,7 @@ export function HomeDataSection() {
       <ErrorBanner message={datasetsError ?? recordsError ?? downloadError} />
       {pinned.length === 0 && (
         <p className="rounded-xl border border-dashed border-slate-300 p-5 text-center text-sm text-slate-500">
-          救護數據、標案等可以直接顯示在這裡。
+          救護數據等每月登錄的數字可以直接顯示在這裡。
           <Link to="/records/new" className="ml-1 font-medium text-slate-700 underline">新增數據表</Link>
         </p>
       )}
@@ -133,7 +136,7 @@ function ReportCard({
           <Button variant="secondary" onClick={() => setAdding(true)}>＋ 新增</Button>
         )}
       </CardHeader>
-      <PeriodReportTable
+      <ReportPanel
         dataset={dataset}
         records={records}
         allRecords={records}
@@ -161,6 +164,7 @@ function ListCard({
   /** 對話框：新增為 `new`，修改為那一筆，關著為 null。 */
   const [target, setTarget] = useState<DatasetRecord | 'new' | null>(null);
   const { homeListRows, homeListFields } = DATASET_LIMITS;
+  if (isLegacyTenderList(dataset)) return <LegacyTenderNotice dataset={dataset} records={records} user={user} />;
   return (
     <Card>
       <CardHeader dataset={dataset}>
@@ -193,6 +197,43 @@ function ListCard({
           onClose={() => setTarget(null)}
         />
       )}
+    </Card>
+  );
+}
+
+/** v1.49 用範本建的標案清單：改用標案卡片後，按一下就把資料搬過去。 */
+function LegacyTenderNotice({
+  dataset,
+  records,
+  user,
+}: {
+  dataset: Dataset;
+  records: readonly DatasetRecord[];
+  user: AppUser;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function handleConvert() {
+    setBusy(true);
+    setError(null);
+    try {
+      await importLegacyTenders(dataset.id, convertLegacyTenders(dataset, records, String(new Date().getFullYear())), user);
+    } catch (convertError) {
+      setError((convertError as Error).message);
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Card>
+      <CardHeader dataset={dataset}>
+        <Button disabled={busy} onClick={handleConvert}>{records.length > 0 ? '轉成標案卡片' : '封存這張舊表'}</Button>
+      </CardHeader>
+      <p className="text-sm text-slate-600">
+        標案改成卡片了（在下面）。這張舊清單有 {records.length} 筆，轉過去之後會封存，原本的資料都還在。
+      </p>
+      <ErrorBanner message={error} />
     </Card>
   );
 }

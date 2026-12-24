@@ -4,6 +4,39 @@
 
 ---
 
+## 2026-12-24　網頁 v1.50.0 標案改成卡片（金額比較＋時間軸），救護數據加摘要、去年同期、目標與數字來源
+
+### 問題描述
+使用者試用 v1.49 後覺得標案「很怪」：新增一筆變成要填標案名稱、開始日、結束日、進度。實際要的是歷年預算額度、目前核銷進度、
+各個重大時間點，時間要有時間條、金額要有明顯的比較。其他數據也要依實際用途設計。確認後的需求：
+- 標案一案一張卡片；核銷每次記一筆；時間軸列招標、決標、履約起訖，要能記有沒有後擴、幾年，其他日期自己加。
+- 救護數據主要是長官臨時要各種區間的數字時直接匯出，也讓辦公室的人看一眼就知道目前多少；要跟去年同期比、看走勢、看比率和目標、貼進報告；
+  並標記數字是哪個時間點輸出的、當初的用途，才知道哪些可信。
+
+### 根本原因
+- v1.49 把標案當成「一筆一列」的清單，年度、金額、日期只是並排的欄位，看不出歷年比較與進度。
+- 數字只存最後的值，沒有記來源；同一個月不同時間輸出的數字不同時，無從判斷該信哪個。
+
+### 修改的檔案與內容
+- 新增 `src/types/tender.ts`、`src/config/tenders.ts`、`src/lib/tenderLogic.ts`、`src/services/tenderService.ts`、`tenderExport.ts`、`src/hooks/useTenders.ts`、
+  `src/components/tender/`（卡片、金額長條、時間軸、核銷、編輯對話框）；首頁與數據紀錄頁都放標案區。
+- `firebase/firestore.rules`：新增 `tenders`，業務人員共用、刪除僅管理員。
+- 新增 `src/lib/datasetSource.ts`（來源、歷史、未滿月判斷）、`datasetSummary.ts`（去年同期、目標、摘要、複製內容）、
+  `src/components/dataset/ReportPanel.tsx`、`ReportSummary.tsx`、`Sparkline.tsx`、`TrendChart.tsx`、`ReportItemDialog.tsx`、`src/services/clipboard.ts`。
+- `src/services/datasetService.ts`：登錄與修改都以交易寫入，記來源並把改掉的數字留進歷史；`datasetExport.ts` 多「資料來源」分頁，產檔共用部分移到 `workbook.ts`。
+- `src/components/dataset/PeriodReportTable.tsx`：登錄時填輸出日期與用途、可直接加比率；`DatasetFieldEditor.tsx`：設定目標。
+- `src/config/datasets.ts`：「整段」改為「摘要」並設為預設；救護數據範本加 OHCA 件數與康復出院率；拿掉「標案」範本。
+- `HomeDataSection.tsx`：v1.49 建的標案清單可一鍵轉成標案卡片，原表封存。
+- `scripts/dataset.test.mjs`、`rules.test.mjs`；`docs/SPEC.md` v1.50.0（2.2、2.11、2.12、3、5）。
+
+### 驗證
+- `npm run test:dataset` 30 項、`npm run test:rules` 199 項全過，`npm run build` 成功。
+- 在本機模擬資料庫用管理員帳號操作：新增標案、補以前年度、記核銷、超支、10 個日期的時間軸、舊清單轉換、兩種 Excel、
+  救護數據貼上兩年份、來源與歷史、去年同期、目標、複製表格／文字／圖、手機寬度；另測連打與兩個視窗同時填同一個新月份，沒有掉資料。
+  一般使用者的權限只由安全規則測試涵蓋。
+
+---
+
 ## 2026-12-24　網頁 v1.49.0 數據直接顯示在首頁，每月數字可就地登錄，輸出可選月／季／年／自訂範圍
 
 ### 問題描述

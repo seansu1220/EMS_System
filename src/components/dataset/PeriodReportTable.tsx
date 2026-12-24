@@ -3,7 +3,7 @@
  * 登錄模式固定以月分欄，每一格都能直接打字，離開格子就存；也能從 Excel 貼上一整塊。
  */
 import { useEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent } from 'react';
-import { STATS_AGGREGATIONS } from '../../config/datasets';
+import { PERCENT_UNIT, STATS_AGGREGATIONS } from '../../config/datasets';
 import {
   buildPeriodReport,
   missingMonthsNote,
@@ -18,8 +18,10 @@ import {
   formatFieldNumber,
   parseCellText,
   validateFields,
+  visibleFields,
 } from '../../lib/datasetValue';
 import { saveMonthWrites, updateDataset } from '../../services/datasetService';
+import { dateKeyOf } from '../../lib/tenderLogic';
 import type { AppUser } from '../../types/user';
 import type {
   Dataset,
@@ -42,6 +44,7 @@ export function PeriodReportTable({
   unit,
   editing,
   user,
+  onOpenField,
 }: {
   dataset: Dataset;
   /** 已經篩選過的資料。 */
@@ -52,9 +55,12 @@ export function PeriodReportTable({
   unit: ReportUnit;
   editing: boolean;
   user: AppUser;
+  onOpenField: (field: DatasetField) => void;
 }) {
   const { fields } = dataset;
   const scrollRef = useRef<HTMLDivElement>(null);
+  /** 正在登錄的這批數字，是哪天從原本的系統輸出、做什麼用。 */
+  const [source, setSource] = useState({ asOf: dateKeyOf(new Date()), purpose: '' });
   const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
   const [message, setMessage] = useState<{ tone: 'error' | 'ok'; text: string } | null>(null);
   const report = buildPeriodReport(fields, editing ? allRecords : records, range, editing ? 'month' : unit);
@@ -86,7 +92,7 @@ export function PeriodReportTable({
     if (edits.length === 0) return true;
     setMessage({ tone: 'ok', text: '儲存中…' });
     const saving = saveQueueRef.current.then(() =>
-      saveMonthWrites(dataset.id, planMonthWrites(fields, allRecords, edits), user));
+      saveMonthWrites(dataset.id, planMonthWrites(fields, allRecords, edits), { ...source, purpose: source.purpose.trim() }, user));
     saveQueueRef.current = saving.catch(() => undefined);
     try {
       await saving;
@@ -135,6 +141,30 @@ export function PeriodReportTable({
 
   return (
     <div className="space-y-2">
+      {editing && (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg bg-slate-50 p-3 text-sm text-slate-700">
+          <label className="flex items-center gap-2">
+            這批數字是哪天輸出的
+            <input
+              type="date"
+              className={INPUT_BASE_CLASS}
+              value={source.asOf}
+              onChange={(event) => setSource({ ...source, asOf: event.target.value })}
+            />
+          </label>
+          <label className="flex min-w-60 flex-1 items-center gap-2">
+            用途
+            <input
+              type="text"
+              placeholder="例如：7 月局務會報"
+              className={`${INPUT_BASE_CLASS} min-w-0 flex-1`}
+              value={source.purpose}
+              onChange={(event) => setSource({ ...source, purpose: event.target.value })}
+            />
+          </label>
+          <p className="w-full text-xs text-slate-500">先填這裡再打數字，之後填的每一格都會記下來；改掉的舊數字也會留著。</p>
+        </div>
+      )}
       <div ref={scrollRef} className="relative overflow-x-auto">
         <table className="w-full text-sm text-slate-800">
           <thead className="border-b border-slate-200 text-slate-500">
@@ -152,7 +182,11 @@ export function PeriodReportTable({
             {report.rows.map(({ field, cells, total }, rowIndex) => (
               <tr key={field.id}>
                 <th scope="row" className="sticky left-0 z-10 min-w-28 max-w-48 bg-white py-2 pr-3 text-left font-medium">
-                  {fieldTitle(field)}
+                  {editing ? fieldTitle(field) : (
+                    <button type="button" className="text-left hover:underline" onClick={() => onOpenField(field)}>
+                      {fieldTitle(field)}
+                    </button>
+                  )}
                   <AggregationTag field={field} />
                 </th>
                 {cells.map((cell, columnIndex) => {
@@ -321,13 +355,25 @@ function AddReportItem({
   dataset: Dataset;
   onMessage: (message: { tone: 'error' | 'ok'; text: string }) => void;
 }) {
+  const [kind, setKind] = useState<'number' | 'rate'>('number');
   const [name, setName] = useState('');
   const [unit, setUnit] = useState('');
+  const [rateIds, setRateIds] = useState({ left: '', right: '' });
   const [busy, setBusy] = useState(false);
 
   async function handleAdd() {
-    const field = { ...createField('number', name.trim()), unit: unit.trim() };
-    const fields = [...dataset.fields, field.unit === '%' ? { ...field, aggregation: 'average' as const } : field];
+    const field: DatasetField = kind === 'rate'
+      ? {
+          ...createField('computed', name.trim()),
+          unit: PERCENT_UNIT,
+          formula: { operation: 'percent', leftFieldId: rateIds.left, rightFieldId: rateIds.right },
+        }
+      : {
+          ...createField('number', name.trim()),
+          unit: unit.trim(),
+          aggregation: unit.trim() === PERCENT_UNIT ? 'average' : 'sum',
+        };
+    const fields = [...dataset.fields, field];
     const problem = name.trim() ? validateFields(fields) : '請輸入新項目的名稱。';
     if (problem) {
       onMessage({ tone: 'error', text: problem });
@@ -339,6 +385,7 @@ function AddReportItem({
       onMessage({ tone: 'ok', text: `已加入「${field.name}」。` });
       setName('');
       setUnit('');
+      setRateIds({ left: '', right: '' });
     } catch (error) {
       onMessage({ tone: 'error', text: (error as Error).message });
     } finally {
@@ -354,22 +401,52 @@ function AddReportItem({
         void handleAdd();
       }}
     >
+      <select
+        aria-label="新項目種類"
+        className={INPUT_BASE_CLASS}
+        value={kind}
+        onChange={(event) => setKind(event.target.value as 'number' | 'rate')}
+      >
+        <option value="number">加數字</option>
+        <option value="rate">加比率（自動算）</option>
+      </select>
       <input
         type="text"
         aria-label="新項目名稱"
-        placeholder="新項目，例如：氣管內管件數"
+        placeholder={kind === 'rate' ? '例如：康復出院率' : '例如：氣管內管件數'}
         className={`${INPUT_BASE_CLASS} w-60`}
         value={name}
         onChange={(event) => setName(event.target.value)}
       />
-      <input
-        type="text"
-        aria-label="新項目單位"
-        placeholder="單位"
-        className={`${INPUT_BASE_CLASS} w-20`}
-        value={unit}
-        onChange={(event) => setUnit(event.target.value)}
-      />
+      {kind === 'number' ? (
+        <input
+          type="text"
+          aria-label="新項目單位"
+          placeholder="單位"
+          className={`${INPUT_BASE_CLASS} w-20`}
+          value={unit}
+          onChange={(event) => setUnit(event.target.value)}
+        />
+      ) : (
+        <span className="flex flex-wrap items-center gap-2 text-sm text-slate-600">
+          {(['left', 'right'] as const).map((side) => (
+            <span key={side} className="flex items-center gap-2">
+              {side === 'right' && '÷'}
+              <select
+                aria-label={side === 'left' ? '分子' : '分母'}
+                className={INPUT_BASE_CLASS}
+                value={rateIds[side]}
+                onChange={(event) => setRateIds({ ...rateIds, [side]: event.target.value })}
+              >
+                <option value="">{side === 'left' ? '選分子' : '選分母'}</option>
+                {visibleFields(dataset.fields).filter((each) => each.type === 'number').map((each) => (
+                  <option key={each.id} value={each.id}>{each.name}</option>
+                ))}
+              </select>
+            </span>
+          ))}
+        </span>
+      )}
       <Button type="submit" variant="secondary" disabled={busy}>＋ 加項目</Button>
     </form>
   );

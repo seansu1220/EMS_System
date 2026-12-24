@@ -6,7 +6,6 @@ import { useDataset, useDatasets } from '../hooks/useDatasets';
 import { DATASET_LIMITS } from '../config/datasets';
 import { EMPTY_FILTER, filterRecords, sortRecords } from '../lib/datasetStats';
 import {
-  buildPeriodReport,
   canEditReport,
   canShowReport,
   defaultRangeChoice,
@@ -22,7 +21,7 @@ import { DatasetRecordDialog } from '../components/dataset/DatasetRecordDialog';
 import { DatasetRecordTable } from '../components/dataset/DatasetRecordTable';
 import { DatasetSettingsPanel } from '../components/dataset/DatasetSettingsPanel';
 import { DatasetStatsPanel } from '../components/dataset/DatasetStatsPanel';
-import { PeriodReportTable } from '../components/dataset/PeriodReportTable';
+import { ReportPanel } from '../components/dataset/ReportPanel';
 import { ReportUnitTabs } from '../components/dataset/ReportUnitTabs';
 import { Badge, Button, Card, CenteredSpinner, ErrorBanner } from '../components/ui';
 
@@ -64,7 +63,7 @@ function DatasetDetail({ datasetId }: { datasetId: string }) {
   const [now] = useState(() => new Date());
   /** 使用者改過的篩選；還沒動過為 null，用剛打開時的預設。 */
   const [chosenFilter, setFilter] = useState<RecordFilter | null>(null);
-  const [unit, setUnit] = useState<ReportUnit>('month');
+  const [unit, setUnit] = useState<ReportUnit>('total');
   const [editing, setEditing] = useState(false);
   const [dialog, setDialog] = useState<OpenDialog>(null);
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(new Set());
@@ -80,6 +79,11 @@ function DatasetDetail({ datasetId }: { datasetId: string }) {
   const matched = useMemo(
     () => (fields ? filterRecords(fields, records, filter, resolveRange(filter.range, now)) : []),
     [fields, records, filter, now],
+  );
+  // 總表自己會照期間分，而且要找得到去年同期，所以不能先用期間篩。
+  const matchedAnyTime = useMemo(
+    () => (fields ? filterRecords(fields, records, filter, null) : []),
+    [fields, records, filter],
   );
 
   if (loading) return <CenteredSpinner />;
@@ -183,19 +187,19 @@ function DatasetDetail({ datasetId }: { datasetId: string }) {
             <Button
               variant="secondary"
               onClick={() =>
-                run(async () => {
-                  const report = buildPeriodReport(dataset.fields, matched, reportRange, unit);
-                  if (report) await downloadReports(`${dataset.name}_總表`, [{ dataset, report }]);
-                }, '已下載總表。')}
+                run(
+                  () => downloadReports(`${dataset.name}_總表`, [{ dataset, records: matchedAnyTime }], reportRange, unit),
+                  '已下載總表。',
+                )}
             >
               下載 Excel
             </Button>
             {notice && <span className="text-sm text-green-700">{notice}</span>}
           </div>
           <Card>
-            <PeriodReportTable
+            <ReportPanel
               dataset={dataset}
-              records={matched}
+              records={matchedAnyTime}
               allRecords={records}
               range={reportRange}
               unit={unit}

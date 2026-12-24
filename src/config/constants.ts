@@ -48,6 +48,8 @@ export const COLLECTIONS = {
   datasets: 'datasets',
   /** 數據表底下的資料（子集合 `datasets/{id}/records`）。 */
   datasetRecords: 'records',
+  /** 標案（一案一份，依年度記預算、日期、核銷，見 types/tender；v1.50）。 */
+  tenders: 'tenders',
 } as const;
 
 /**
