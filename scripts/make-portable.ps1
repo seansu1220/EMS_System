@@ -302,26 +302,11 @@ try {
 Write-Host ''
 Write-Host '[5/5] 產生啟動捷徑與設定檔'
 
-New-Launcher -FileName '線上解鎖工單.bat' `
-  -Title 'Online Unlock Queue (LIVE)' `
-  -Command 'unlock-online --execute' `
-  -Notice @(
-    'Online Unlock Queue - LIVE MODE',
-    '----------------------------------------',
-    '****  THIS REALLY CHANGES THE SYSTEM  ****',
-    '',
-    'Takes every pending request from the web',
-    'page, unlocks it, and writes the result',
-    'back. If there is nothing pending, no',
-    'browser is opened at all.',
-    '',
-    'A browser opens - type the CAPTCHA and',
-    'sign in. The rest is hands free.',
-    '',
-    'Anything it cannot pin down to exactly one',
-    'record sheet is SKIPPED, never guessed.',
-    'Log: out\last-run.log'
-  )
+# 不再放進可攜版的捷徑（使用者 2026-12-28 指定）：重新打包到舊資料夾時順手刪掉。
+foreach ($retired in @('線上解鎖工單.bat', '救護預警統計.bat')) {
+  $retiredPath = Join-Path $toolRoot $retired
+  if (Test-Path $retiredPath) { Remove-Item -Path $retiredPath -Force }
+}
 
 New-Launcher -FileName '線上解鎖工單-自動監看.bat' `
   -Title 'Unlock Queue Watcher (LIVE - STAYS OPEN)' `
@@ -401,20 +386,6 @@ New-Launcher -FileName '正式解鎖救護紀錄表.bat' `
     'so opening this by mistake is harmless.',
     'The list of records actually unlocked is',
     'printed at the end.'
-  )
-
-New-Launcher -FileName '救護預警統計.bat' `
-  -Title 'EMS Report - Prehospital Alert Ratio' `
-  -Command 'run' `
-  -Notice @(
-    'Prehospital Alert Ratio Report',
-    '----------------------------------------',
-    'A browser opens - type the CAPTCHA and',
-    'sign in. KEEP THIS WINDOW OPEN until it',
-    'finishes (about 4 minutes).',
-    '',
-    'Result: the monthly-report folder next to',
-    'this file, one sub-folder per month.'
   )
 
 New-Launcher -FileName '二級以上因交通事故救護案件.bat' `
