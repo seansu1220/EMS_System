@@ -43,8 +43,24 @@ function New-Launcher {
     # 開頭方框內要印的說明，空字串代表空一行（故須明確允許空字串）
     [Parameter(Mandatory = $true)][AllowEmptyString()][string[]]$Notice,
     # 接在 index.mjs 後面的指令與參數
-    [Parameter(Mandatory = $true)][string]$Command
+    [Parameter(Mandatory = $true)][string]$Command,
+    # 執行前先問月份（直接按 Enter＝上個月），月度報表用
+    [switch]$AskMonth
   )
+
+  $monthPrompt = ''
+  $monthArgument = ''
+  if ($AskMonth) {
+    $monthPrompt = @"
+set "MONTH_ARG="
+set "EMS_MONTH="
+set /p "EMS_MONTH=Month, format 2026-08 (just press Enter for last month): "
+if defined EMS_MONTH set "MONTH_ARG=--month=%EMS_MONTH%"
+echo.
+
+"@
+    $monthArgument = ' %MONTH_ARG%'
+  }
 
   $noticeBlock = ($Notice | ForEach-Object {
     if ([string]::IsNullOrEmpty($_)) { 'echo.' } else { "echo   $_" }
@@ -54,6 +70,10 @@ function New-Launcher {
 @echo off
 cd /d "%~dp0"
 title $Title
+
+rem Also trust the certificates installed on this PC. Office networks that
+rem inspect HTTPS traffic need this, or every cloud connection fails.
+set "NODE_USE_SYSTEM_CA=1"
 
 set "NODE_EXE=%~dp0node\node.exe"
 if not exist "%NODE_EXE%" (
@@ -71,7 +91,7 @@ $noticeBlock
 echo ============================================
 echo.
 
-"%NODE_EXE%" index.mjs $Command %*
+$monthPrompt"%NODE_EXE%" index.mjs $Command$monthArgument %*
 
 echo.
 echo Press any key to close this window.
@@ -117,6 +137,11 @@ function Initialize-PortableEnv {
   $envPath = Join-Path $toolRoot '.env'
   if (Test-Path $envPath) {
     Write-Host '      .env 已存在，保留不覆寫（裡面可能已經填好帳密）'
+    # 舊版打包的 .env 沒有這個鍵：只在檔尾補一行空的，其餘一個字都不動。
+    if (-not (Select-String -Path $envPath -Pattern '^\s*EMS_EKG_ADJUST_SHEET_URL\s*=' -Quiet)) {
+      [System.IO.File]::AppendAllText($envPath, "`r`n# 心電圖申訴試算表的網址（月度報表用）`r`nEMS_EKG_ADJUST_SHEET_URL=`r`n", (New-Object System.Text.UTF8Encoding($false)))
+      Write-Host '      .env 補上新的空白欄位 EMS_EKG_ADJUST_SHEET_URL'
+    }
     return
   }
 
@@ -165,9 +190,12 @@ EMS_WEB_PASSWORD=
 # 這幾個值不是機密：網頁前端本來就公開帶著它們。
 $firebaseLines
 
-# ── 增減試算表（只有「救護預警統計」用得到，可留白）────────────
+# ── 試算表網址（月度報表、救護預警統計用）──────────────────────
+# ⚠ 留白也跑得動，但**不會套用增減與申訴**，數字會跟原本那台電腦不一樣。
+# 第一個是預警的增減試算表，最後一個是心電圖申訴表。
 EMS_ADJUST_SHEET_URL=
 EMS_ADJUST_SHEET_GID=
+EMS_EKG_ADJUST_SHEET_URL=
 "@
 
   # 不能有 BOM：Node 的 loadEnvFile 會把 BOM 併進第一個鍵名。
@@ -185,7 +213,7 @@ Write-Host '[1/5] 複製工具程式'
 New-Item -ItemType Directory -Force -Path $toolRoot | Out-Null
 $sourceDir = Join-Path $projectRoot 'tools\ems-report'
 Copy-Item -Path (Join-Path $sourceDir '*.mjs') -Destination $toolRoot -Force
-foreach ($doc in @('README.md', '.env.example')) {
+foreach ($doc in @('README.md', '.env.example', '月度報表怎麼跑.md')) {
   $docPath = Join-Path $sourceDir $doc
   if (Test-Path $docPath) { Copy-Item -Path $docPath -Destination $toolRoot -Force }
 }
@@ -258,6 +286,14 @@ Push-Location $toolRoot
 try {
   & (Join-Path $nodeDir 'npm.cmd') install --no-audit --no-fund
   if ($LASTEXITCODE -ne 0) { throw "npm install 失敗（結束代碼 $LASTEXITCODE）" }
+
+  # 照片辨識的語言資料先放進去：公家網路不一定連得到下載網站，
+  # 連不到時照片會全部變成「要你自己點開看」。
+  Write-Host '      準備照片辨識的語言資料'
+  & (Join-Path $nodeDir 'node.exe') --input-type=module -e "import { prepareOcrLanguage } from './ekgOcr.mjs'; process.exit(await prepareOcrLanguage() ? 0 : 1);"
+  if ($LASTEXITCODE -ne 0) {
+    Write-Warning '照片辨識的語言資料沒有下載成功，目標電腦第一次用到時會再自行下載。'
+  }
 } finally {
   Pop-Location
 }
@@ -305,6 +341,10 @@ New-Launcher -FileName '線上解鎖工單-自動監看.bat' `
     '3. If the server drops the session it stops',
     '   and asks you to sign in again. The',
     '   CAPTCHA is never solved for you.',
+    '',
+    'ONE PC AT A TIME: close the watcher on the',
+    'other PC first. Two watchers would both',
+    'take the same request.',
     '',
     'To stop: close this window, or Ctrl+C.'
   )
@@ -411,6 +451,113 @@ New-Launcher -FileName '未結案案件統整.bat' `
     '',
     'Result: its own folder next to this file',
     '(same name).'
+  )
+
+New-Launcher -FileName '月度報表輸出.bat' `
+  -Title 'EMS Monthly Reports' `
+  -Command 'monthly' -AskMonth `
+  -Notice @(
+    'Monthly Reports',
+    '----------------------------------------',
+    '1. Prehospital Alert Ratio',
+    '2. 12-Lead ECG Prehospital Transmission',
+    '',
+    'A browser opens - type the CAPTCHA and',
+    'sign in. Report 2 checks every case and',
+    'can run for HOURS. Run it again for the',
+    'same month to continue where it stopped.',
+    '',
+    'Fill in the two Google Sheet links in the',
+    '.env file first, or the numbers will be',
+    'made WITHOUT those corrections.',
+    '',
+    'Result: the monthly-report folder next to',
+    'this file, one sub-folder per month.'
+  )
+
+New-Launcher -FileName 'STEMI篩檢-試跑5件.bat' `
+  -Title 'EMS ECG STEMI Screening (first 5 cases)' `
+  -Command 'stemi --limit=5' `
+  -Notice @(
+    'ECG STEMI Screening - FIRST 5 CASES',
+    '----------------------------------------',
+    'Run this one FIRST on a new PC. Type the',
+    'start and end month, e.g. 114/11.',
+    'A browser opens - type the CAPTCHA and',
+    'sign in. The rest is automatic.',
+    '',
+    'READ ONLY. Not a complete result.'
+  )
+
+New-Launcher -FileName 'STEMI篩檢.bat' `
+  -Title 'EMS ECG STEMI Screening (read only)' `
+  -Command 'stemi' `
+  -Notice @(
+    'ECG STEMI Screening',
+    '----------------------------------------',
+    'Type the start and end month, e.g. 114/11',
+    'and 115/11. A browser opens - type the',
+    'CAPTCHA and sign in.',
+    '',
+    'READ ONLY. A long period takes MANY HOURS;',
+    'run it again with the SAME period to',
+    'continue where it stopped.',
+    '',
+    'Result: its own folder next to this file.'
+  )
+
+New-Launcher -FileName 'STEMI篩檢-只看傳輸紀錄.bat' `
+  -Title 'EMS ECG STEMI Screening (AI columns only)' `
+  -Command 'stemi --ai-only' `
+  -Notice @(
+    'ECG STEMI Screening - AI COLUMNS ONLY',
+    '----------------------------------------',
+    'Reads only the transmission record, not',
+    'the uploaded ECG files. Much faster.',
+    'Type the start and end month, e.g. 114/11',
+    'and 115/11.',
+    '',
+    'READ ONLY. A long period takes MANY HOURS;',
+    'run it again with the SAME period to',
+    'continue where it stopped.',
+    '',
+    'Result: its own folder next to this file.'
+  )
+
+New-Launcher -FileName 'STEMI篩檢-指定案件驗證.bat' `
+  -Title 'EMS ECG STEMI Screening (check cases)' `
+  -Command 'stemi --check' `
+  -Notice @(
+    'ECG STEMI Screening - SPECIFIC CASES',
+    '----------------------------------------',
+    'Paste TEMSIS numbers, one per line',
+    '(right-click in this window = paste),',
+    'then press Enter on an empty line.',
+    '',
+    'READ ONLY. The result is printed here.',
+    'No report file is written.'
+  )
+
+New-Launcher -FileName '檢查增減試算表.bat' `
+  -Title 'Check Adjustment Google Sheet' `
+  -Command 'check-sheet' `
+  -Notice @(
+    'Check the adjustment Google Sheet',
+    '----------------------------------------',
+    'Tells you whether this PC can read the',
+    'sheet set as EMS_ADJUST_SHEET_URL in .env.',
+    'No sign-in. Never prints the contents.'
+  )
+
+New-Launcher -FileName '檢查心電圖申訴表.bat' `
+  -Title 'Check ECG Appeal Google Sheet' `
+  -Command 'check-ekg-sheet' `
+  -Notice @(
+    'Check the ECG appeal Google Sheet',
+    '----------------------------------------',
+    'Tells you whether this PC can read the',
+    'sheet set as EMS_EKG_ADJUST_SHEET_URL in',
+    '.env. No sign-in. Never prints contents.'
   )
 
 $settingsLauncher = @'

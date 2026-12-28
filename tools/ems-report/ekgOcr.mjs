@@ -44,9 +44,15 @@
  *   不落檔、不截圖。回傳的只有辨識出來的文字，而那段文字也只用來比對字樣，
  *   不會寫進任何輸出檔（人工判定清單上只寫「程式讀到什麼字樣」的結論）。
  */
+import fs from 'node:fs/promises';
 import path from 'node:path';
 import { EKG, PATHS } from './config.mjs';
 import { log } from './logger.mjs';
+
+/** 語言資料存在本機的位置（檔名由 tesseract.js 決定）。 */
+const OCR_LANGUAGE_FILE = path.join(
+  PATHS.toolDir, EKG.verify.media.ocr.cacheDir, `${EKG.verify.media.ocr.language}.traineddata`,
+);
 
 /** Tesseract 的 worker 很貴（建一次約 1 秒），整趟查核共用一個。 */
 let workerPromise = null;
@@ -80,8 +86,11 @@ async function getWorker() {
     }
     const { ocr } = EKG.verify.media;
     log.info(`準備照片辨識（第一次執行會下載約 4 MB 的語言資料到 ${ocr.cacheDir}）`);
+    // ⚠ 資料夾要自己先建：tesseract.js 不會建，寫不進去也只在它自己的 logger 講（下面關掉了），
+    //   結果是語言資料每次執行都重新下載，連不到下載網站的電腦就整個不能辨識（2026-12-28 實測）。
+    await fs.mkdir(path.dirname(OCR_LANGUAGE_FILE), { recursive: true });
     const worker = await tesseract.createWorker(ocr.language, 1, {
-      cachePath: path.join(PATHS.toolDir, ocr.cacheDir),
+      cachePath: path.dirname(OCR_LANGUAGE_FILE),
       // Tesseract 自己的進度訊息很吵（每張圖幾十行），這支流程已經有自己的紀錄。
       logger: () => {},
     });
@@ -109,6 +118,17 @@ export async function closeOcr() {
   const worker = await workerPromise.catch(() => null);
   workerPromise = null;
   await worker?.terminate?.().catch(() => {});
+}
+
+/**
+ * 先把語言資料下載到本機（打包可攜版時用，目標電腦就不必連得到下載網站）。
+ *
+ * @returns {Promise<boolean>} 語言資料是否確實存在本機了
+ */
+export async function prepareOcrLanguage() {
+  await getWorker();
+  await closeOcr();
+  return fs.access(OCR_LANGUAGE_FILE).then(() => true, () => false);
 }
 
 /**

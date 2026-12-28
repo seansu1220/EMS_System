@@ -38,7 +38,7 @@ export function LocalToolsGuide() {
           </pre>
           <p className="mt-1 text-xs text-slate-400">
             需要該台電腦已安裝 Node.js（Windows 沒有內建，可至 nodejs.org 下載安裝）。
-            不能安裝軟體的電腦（例如公務機），可先在自己電腦雙擊「捷徑 \ 建立可攜版.bat」，
+            不能安裝軟體的電腦（例如公務機），可先在自己電腦雙擊「捷徑 \ 不常用 \ 建立可攜版.bat」，
             把工具與 Node.js 打包成一個資料夾複製過去，直接雙擊裡面的捷徑就能用。
           </p>
 
