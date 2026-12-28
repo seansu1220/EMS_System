@@ -23,8 +23,25 @@ $projectRoot = Split-Path -Parent $PSScriptRoot
 if ([string]::IsNullOrWhiteSpace($Destination)) {
   $Destination = Join-Path $projectRoot '可攜版'
 }
-$toolRoot = Join-Path $Destination 'EMS工具'
+# 使用者打開看到的那一層：四個分類資料夾＋說明.txt（v1.69.0 起）
+$bundleRoot = Join-Path $Destination 'EMS工具'
+# 程式檔、Node.js、.env、out/ 都收在這裡。名稱會寫進 .bat，只能用 ASCII；
+# 改名時 tools/ems-report/config.mjs 的 PORTABLE_PROGRAM_FOLDER 要一起改。
+$programFolder = 'program'
+$toolRoot = Join-Path $bundleRoot $programFolder
 $nodeDir = Join-Path $toolRoot 'node'
+
+# 捷徑的分類（資料夾名稱）。報表的產出位置由 config.mjs 的 PORTABLE_CATEGORY 對應，兩邊要一致。
+$categories = @('解鎖', '報表', 'STEMI篩檢', '檢查與設定')
+
+# ★ 使用者指定「不要放進可攜版」的功能。這是正式紀錄，不是待辦：
+#   New-Launcher 遇到這裡列的指令會讓打包失敗，避免以後又加回去。
+#   只有使用者明確說要放回來時，才可以刪掉對應那一行（規格書 0.6 的表也要改）。
+$excludedFeatures = @(
+  @{ Command = 'unlock-online'; Name = '線上解鎖工單'; DecidedOn = '2026-12-28' }
+  @{ Command = 'run'; Name = '救護預警統計'; DecidedOn = '2026-12-28' }
+  @{ Command = 'open-cases'; Name = '未結案案件統整'; DecidedOn = '2026-12-28' }
+)
 
 <#
   .SYNOPSIS
@@ -37,6 +54,8 @@ $nodeDir = Join-Path $toolRoot 'node'
 #>
 function New-Launcher {
   param(
+    # 放在哪個分類資料夾（$categories 其中之一）
+    [Parameter(Mandatory = $true)][string]$Category,
     [Parameter(Mandatory = $true)][string]$FileName,
     # 視窗標題（顯示在工作列，純 ASCII）
     [Parameter(Mandatory = $true)][string]$Title,
@@ -47,6 +66,13 @@ function New-Launcher {
     # 執行前先問月份（直接按 Enter＝上個月），月度報表用
     [switch]$AskMonth
   )
+
+  $commandName = ($Command -split ' ')[0]
+  $excluded = $excludedFeatures | Where-Object { $_.Command -eq $commandName }
+  if ($null -ne $excluded) {
+    throw "「$($excluded.Name)」是使用者 $($excluded.DecidedOn) 指定不放進可攜版的功能，不可產生捷徑 $FileName（見腳本開頭的 excludedFeatures）"
+  }
+  if ($categories -notcontains $Category) { throw "捷徑 $FileName 的分類「$Category」不在清單裡" }
 
   $monthPrompt = ''
   $monthArgument = ''
@@ -68,14 +94,20 @@ echo.
 
   $content = @"
 @echo off
-cd /d "%~dp0"
 title $Title
+if not exist "%~dp0..\$programFolder\index.mjs" (
+  echo [ERROR] The "$programFolder" folder is missing.
+  echo         Copy the WHOLE tool folder, not only this one.
+  pause
+  exit /b 1
+)
+cd /d "%~dp0..\$programFolder"
 
 rem Also trust the certificates installed on this PC. Office networks that
 rem inspect HTTPS traffic need this, or every cloud connection fails.
 set "NODE_USE_SYSTEM_CA=1"
 
-set "NODE_EXE=%~dp0node\node.exe"
+set "NODE_EXE=%~dp0..\$programFolder\node\node.exe"
 if not exist "%NODE_EXE%" (
   set "NODE_EXE=node"
   echo [WARN] The bundled Node.js is missing from this folder.
@@ -101,7 +133,7 @@ pause >nul
   if ($content -cmatch '[^\x00-\x7F]') {
     throw "啟動捷徑 $FileName 含非 ASCII 字元，主控台會解碼錯亂，請改寫說明文字"
   }
-  Write-BatchFile -Path (Join-Path $toolRoot $FileName) -Content $content
+  Write-BatchFile -Path (Join-Path (Join-Path $bundleRoot $Category) $FileName) -Content $content
 }
 
 <#
@@ -120,6 +152,46 @@ function Write-BatchFile {
   )
   $normalized = ($Content -replace "`r`n", "`n") -replace "`n", "`r`n"
   [System.IO.File]::WriteAllText($Path, "$normalized`r`n", [System.Text.Encoding]::ASCII)
+}
+
+<#
+  .SYNOPSIS
+    把 v1.69.0 以前「全部平放」的可攜版整理成分資料夾的擺法。
+
+  .DESCRIPTION
+    填好的 .env、登入狀態、進度檔與已產出的報表都用搬的，不會重來；
+    其餘（程式檔、舊捷徑）會重新產生，直接刪掉。新位置已經有同名的就不動，只提醒。
+#>
+function Move-FlatLayout {
+  if (-not (Test-Path (Join-Path $bundleRoot 'index.mjs'))) { return }
+  Write-Host '      舊的可攜版是平放的，整理成分資料夾'
+  New-Item -ItemType Directory -Force -Path $toolRoot | Out-Null
+
+  $moves = [ordered]@{
+    'node' = $programFolder; 'node_modules' = $programFolder; 'out' = $programFolder
+    '.auth' = $programFolder; '.env' = $programFolder
+    '月度報表' = '報表'; '二級以上因交通事故救護案件' = '報表'; '未結案案件統整' = '報表'
+    '心電圖STEMI篩檢' = 'STEMI篩檢'
+  }
+  foreach ($name in $moves.Keys) {
+    $from = Join-Path $bundleRoot $name
+    $toFolder = Join-Path $bundleRoot $moves[$name]
+    if (-not (Test-Path $from)) { continue }
+    if (Test-Path (Join-Path $toFolder $name)) {
+      Write-Warning "$name 新舊位置都有，舊的留在原處沒有搬：$from"
+      continue
+    }
+    New-Item -ItemType Directory -Force -Path $toFolder | Out-Null
+    Move-Item -Path $from -Destination $toFolder
+  }
+
+  Get-ChildItem -Path $bundleRoot -File |
+    Where-Object { $_.Extension -in @('.mjs', '.bat') } |
+    Remove-Item -Force
+  foreach ($name in @('package.json', 'package-lock.json', 'README.md', '.env.example', '月度報表怎麼跑.md', '篩選說明')) {
+    $path = Join-Path $bundleRoot $name
+    if (Test-Path $path) { Remove-Item -Path $path -Recurse -Force }
+  }
 }
 
 <#
@@ -204,12 +276,13 @@ EMS_EKG_ADJUST_SHEET_URL=
 
 Write-Host ''
 Write-Host '=== 建立可攜版 ===' -ForegroundColor Cyan
-Write-Host "產出位置：$toolRoot"
+Write-Host "產出位置：$bundleRoot"
 
 # --- 1. 複製工具程式（只複製 *.mjs 與 README，因此 out/、.env、.auth/ 都不會被帶出去，
 #        個案資料、帳密與登入狀態都留在原本這台電腦）---
 Write-Host ''
 Write-Host '[1/5] 複製工具程式'
+Move-FlatLayout
 New-Item -ItemType Directory -Force -Path $toolRoot | Out-Null
 $sourceDir = Join-Path $projectRoot 'tools\ems-report'
 Copy-Item -Path (Join-Path $sourceDir '*.mjs') -Destination $toolRoot -Force
@@ -302,13 +375,14 @@ try {
 Write-Host ''
 Write-Host '[5/5] 產生啟動捷徑與設定檔'
 
-# 不再放進可攜版的捷徑（使用者 2026-12-28 指定）：重新打包到舊資料夾時順手刪掉。
-foreach ($retired in @('線上解鎖工單.bat', '救護預警統計.bat')) {
-  $retiredPath = Join-Path $toolRoot $retired
-  if (Test-Path $retiredPath) { Remove-Item -Path $retiredPath -Force }
+# 捷徑每次全部重新產生：先清掉分類資料夾裡舊的 .bat，拿掉的功能才不會殘留（報表等產出不動）。
+foreach ($category in $categories) {
+  $categoryDir = Join-Path $bundleRoot $category
+  New-Item -ItemType Directory -Force -Path $categoryDir | Out-Null
+  Get-ChildItem -Path $categoryDir -Filter '*.bat' -File | Remove-Item -Force
 }
 
-New-Launcher -FileName '線上解鎖工單-自動監看.bat' `
+New-Launcher -Category '解鎖' -FileName '線上解鎖工單-自動監看.bat' `
   -Title 'Unlock Queue Watcher (LIVE - STAYS OPEN)' `
   -Command 'unlock-watch --execute' `
   -Notice @(
@@ -334,7 +408,7 @@ New-Launcher -FileName '線上解鎖工單-自動監看.bat' `
     'To stop: close this window, or Ctrl+C.'
   )
 
-New-Launcher -FileName '線上解鎖工單-監看試跑.bat' `
+New-Launcher -Category '解鎖' -FileName '線上解鎖工單-監看試跑.bat' `
   -Title 'Unlock Queue Watcher (DRY RUN - STAYS OPEN)' `
   -Command 'unlock-watch' `
   -Notice @(
@@ -342,17 +416,19 @@ New-Launcher -FileName '線上解鎖工單-監看試跑.bat' `
     '----------------------------------------',
     'Signs in, keeps the sign-in alive, and',
     'shows what it WOULD do. It never unlocks',
-    'anything and never writes to the web page.',
+    'anything. (A request for a month that is',
+    'already locked is still marked "locked" on',
+    'the web page, same as the real one.)',
     '',
     'Run this FIRST on a new PC: it proves the',
     'sign-in, the heartbeat and the network all',
-    'work, without touching any real data.',
+    'work, without unlocking any record.',
     '',
     'Leave it running to see how long the',
     'sign-in survives on this PC.'
   )
 
-New-Launcher -FileName '解鎖救護紀錄表.bat' `
+New-Launcher -Category '解鎖' -FileName '解鎖救護紀錄表.bat' `
   -Title 'Unlock Ambulance Records (DRY RUN)' `
   -Command 'unlock' `
   -Notice @(
@@ -368,7 +444,7 @@ New-Launcher -FileName '解鎖救護紀錄表.bat' `
     'would be unlocked. It never clicks it.'
   )
 
-New-Launcher -FileName '正式解鎖救護紀錄表.bat' `
+New-Launcher -Category '解鎖' -FileName '正式解鎖救護紀錄表.bat' `
   -Title 'Unlock Ambulance Records (LIVE)' `
   -Command 'unlock --execute' `
   -Notice @(
@@ -388,7 +464,7 @@ New-Launcher -FileName '正式解鎖救護紀錄表.bat' `
     'printed at the end.'
   )
 
-New-Launcher -FileName '二級以上因交通事故救護案件.bat' `
+New-Launcher -Category '報表' -FileName '二級以上因交通事故救護案件.bat' `
   -Title 'Traffic Critical Cases - Official Form' `
   -Command 'traffic' `
   -Notice @(
@@ -406,25 +482,7 @@ New-Launcher -FileName '二級以上因交通事故救護案件.bat' `
     '(same name). It contains names and IDs.'
   )
 
-New-Launcher -FileName '未結案案件統整.bat' `
-  -Title 'EMS Open Cases Summary (read only)' `
-  -Command 'open-cases' `
-  -Notice @(
-    'Open Cases Summary (READ ONLY)',
-    '----------------------------------------',
-    '1. Type the start date and the end date,',
-    '   e.g. 2026-09-01 and 2026-09-30.',
-    '2. A browser opens - type the CAPTCHA',
-    '   and sign in. The rest is automatic.',
-    '',
-    'Closed by mistake? Run again within 12',
-    'hours with the SAME dates to continue.',
-    '',
-    'Result: its own folder next to this file',
-    '(same name).'
-  )
-
-New-Launcher -FileName '月度報表輸出.bat' `
+New-Launcher -Category '報表' -FileName '月度報表輸出.bat' `
   -Title 'EMS Monthly Reports' `
   -Command 'monthly' -AskMonth `
   -Notice @(
@@ -446,7 +504,7 @@ New-Launcher -FileName '月度報表輸出.bat' `
     'this file, one sub-folder per month.'
   )
 
-New-Launcher -FileName 'STEMI篩檢-試跑5件.bat' `
+New-Launcher -Category 'STEMI篩檢' -FileName 'STEMI篩檢-試跑5件.bat' `
   -Title 'EMS ECG STEMI Screening (first 5 cases)' `
   -Command 'stemi --limit=5' `
   -Notice @(
@@ -460,7 +518,7 @@ New-Launcher -FileName 'STEMI篩檢-試跑5件.bat' `
     'READ ONLY. Not a complete result.'
   )
 
-New-Launcher -FileName 'STEMI篩檢.bat' `
+New-Launcher -Category 'STEMI篩檢' -FileName 'STEMI篩檢.bat' `
   -Title 'EMS ECG STEMI Screening (read only)' `
   -Command 'stemi' `
   -Notice @(
@@ -477,7 +535,7 @@ New-Launcher -FileName 'STEMI篩檢.bat' `
     'Result: its own folder next to this file.'
   )
 
-New-Launcher -FileName 'STEMI篩檢-只看傳輸紀錄.bat' `
+New-Launcher -Category 'STEMI篩檢' -FileName 'STEMI篩檢-只看傳輸紀錄.bat' `
   -Title 'EMS ECG STEMI Screening (AI columns only)' `
   -Command 'stemi --ai-only' `
   -Notice @(
@@ -495,7 +553,7 @@ New-Launcher -FileName 'STEMI篩檢-只看傳輸紀錄.bat' `
     'Result: its own folder next to this file.'
   )
 
-New-Launcher -FileName 'STEMI篩檢-指定案件驗證.bat' `
+New-Launcher -Category 'STEMI篩檢' -FileName 'STEMI篩檢-指定案件驗證.bat' `
   -Title 'EMS ECG STEMI Screening (check cases)' `
   -Command 'stemi --check' `
   -Notice @(
@@ -509,7 +567,7 @@ New-Launcher -FileName 'STEMI篩檢-指定案件驗證.bat' `
     'No report file is written.'
   )
 
-New-Launcher -FileName '檢查增減試算表.bat' `
+New-Launcher -Category '檢查與設定' -FileName '檢查增減試算表.bat' `
   -Title 'Check Adjustment Google Sheet' `
   -Command 'check-sheet' `
   -Notice @(
@@ -520,7 +578,7 @@ New-Launcher -FileName '檢查增減試算表.bat' `
     'No sign-in. Never prints the contents.'
   )
 
-New-Launcher -FileName '檢查心電圖申訴表.bat' `
+New-Launcher -Category '檢查與設定' -FileName '檢查心電圖申訴表.bat' `
   -Title 'Check ECG Appeal Google Sheet' `
   -Command 'check-ekg-sheet' `
   -Notice @(
@@ -531,9 +589,9 @@ New-Launcher -FileName '檢查心電圖申訴表.bat' `
     '.env. No sign-in. Never prints contents.'
   )
 
-$settingsLauncher = @'
+$settingsLauncher = @"
 @echo off
-cd /d "%~dp0"
+cd /d "%~dp0..\$programFolder"
 title Portable EMS Tool - Accounts
 
 echo.
@@ -547,16 +605,41 @@ echo ============================================
 echo.
 
 notepad .env
-'@
-Write-BatchFile -Path (Join-Path $toolRoot '設定登入帳密.bat') -Content $settingsLauncher
+"@
+Write-BatchFile -Path (Join-Path (Join-Path $bundleRoot '檢查與設定') '設定登入帳密.bat') -Content $settingsLauncher
 
 Initialize-PortableEnv
 
-$size = (Get-ChildItem -Path $toolRoot -Recurse -File | Measure-Object -Property Length -Sum).Sum
+$guideText = @'
+EMS 工具（可攜版）
+
+解鎖
+  解鎖救護紀錄表            試跑：貼編號，只找出是哪一張，不會解鎖
+  正式解鎖救護紀錄表        貼編號，真的解鎖
+  線上解鎖工單-監看試跑     一直開著，測登入和連線，不會解鎖
+  線上解鎖工單-自動監看     一直開著，網頁有新申請就真的解鎖（同一時間只能有一台電腦開）
+
+報表
+  月度報表輸出              到院前預警比率＋12 導程心電圖傳輸率（要跑好幾個小時，可中斷續跑）
+  二級以上因交通事故救護案件  上個月的來文格式
+
+STEMI篩檢
+  第一次先跑「試跑5件」
+
+檢查與設定
+  檢查增減試算表、檢查心電圖申訴表、設定登入帳密
+
+報表做好之後，會在該分類裡多一個同名的資料夾。
+program 是程式檔，不要改名、不要刪。要複製就整個「EMS工具」一起複製。
+帳密是明碼存在 program\.env，報表含病患資料：公用電腦用完請把整個資料夾刪掉。
+'@
+[System.IO.File]::WriteAllText((Join-Path $bundleRoot '說明.txt'), (($guideText -replace "`r`n", "`n") -replace "`n", "`r`n"), (New-Object System.Text.UTF8Encoding($true)))
+
+$size = (Get-ChildItem -Path $bundleRoot -Recurse -File | Measure-Object -Property Length -Sum).Sum
 Write-Host ''
 Write-Host '=== 完成 ===' -ForegroundColor Green
-Write-Host ("資料夾：{0}（約 {1:N0} MB）" -f $toolRoot, ($size / 1MB))
+Write-Host ("資料夾：{0}（約 {1:N0} MB）" -f $bundleRoot, ($size / 1MB))
 Write-Host '把「EMS工具」整個資料夾複製到目標電腦，那台不需要安裝 Node.js。'
-Write-Host '第一次先雙擊「設定登入帳密.bat」把帳密填好，之後雙擊要用的那一支即可。'
+Write-Host '第一次先雙擊「檢查與設定\設定登入帳密.bat」把帳密填好，之後雙擊要用的那一支即可。'
 Write-Host '（該電腦仍需有 Chrome 或 Edge，一般電腦都有。）'
 Write-Host ''

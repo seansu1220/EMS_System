@@ -32,7 +32,7 @@
  * ## 包裝資料夾放在「捷徑\月度報表\」（2026-12-02 改）
  *
  * 原本放 `tools/ems-report/out/`，使用者要一個功能一個資料夾、捷徑和產出放一起
- * （見 `config.mjs` 的 `FEATURE_ROOT`）。因此包裝資料夾改放 `PATHS.monthlyDir`，
+ * （見 `config.mjs` 的 `resolveFeatureRoot`）。因此包裝資料夾改放 `PATHS.monthlyDir`，
  * 跟「月度報表輸出.bat」在同一個資料夾裡。舊位置的包裝由 `outputMigration.mjs` 搬過來。
  */
 import fs from 'node:fs/promises';

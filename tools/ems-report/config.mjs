@@ -9,27 +9,11 @@ import { fileURLToPath } from 'node:url';
 const TOOL_DIR = path.dirname(fileURLToPath(import.meta.url));
 
 /**
- * 是不是在專案裡（`{專案}/tools/ems-report/`）執行。可攜版把 `.mjs` 平放在 `EMS工具/`，不是這個結構。
+ * 可攜版放程式檔的資料夾名稱（`EMS工具/program/`，v1.69.0）。
+ * 啟動捷徑（.bat）要寫這個名字，而批次檔只能純 ASCII，所以不能取中文。
+ * ⚠ 改名時 `scripts/make-portable.ps1` 的 `$programFolder` 要一起改。
  */
-const IS_REPO_LAYOUT = path.basename(TOOL_DIR) === 'ems-report'
-  && path.basename(path.dirname(TOOL_DIR)) === 'tools';
-
-/**
- * **各功能資料夾**的上一層（v1.63.0，使用者 2026-12-02 要求）。
- *
- * 使用者原話：「月度報表、確認紀錄表是否結案等功能，做成跟二級以上交通事故一樣，
- * 輸出檔案都放在同一個資料夾裡面，避免我不好找東西。」——一個功能一個資料夾，
- * 裡面是那個功能的捷徑（.bat）**和它的產出**，不必再去 `tools/ems-report/out/` 底下翻。
- *
- * - 專案裡：`{專案}/捷徑/`（捷徑本來就放這裡，產出跟著放進同名的子資料夾）
- * - 可攜版：工具資料夾本身（`EMS工具/`，啟動捷徑平放在這一層，產出就放在旁邊的同名資料夾）
- *
- * ⚠ 這些資料夾裡的產出含病患資料：專案的 `.gitignore` 把 `捷徑/` 底下除了 `.bat`、
- *   `說明.txt` 與空白範本以外的檔案都排除，**不會被 commit**。
- * ⚠ 程式續跑用的中間檔（進度檔、追蹤清單、解鎖前後比對的 PDF）仍留在 `out/internal/`：
- *   那些是程式自己要讀回去的，使用者不必碰，放在功能資料夾反而會被誤刪或誤寄。
- */
-export const FEATURE_ROOT = IS_REPO_LAYOUT ? path.resolve(TOOL_DIR, '..', '..', '捷徑') : TOOL_DIR;
+const PORTABLE_PROGRAM_FOLDER = 'program';
 
 /** 各功能資料夾的名稱（就是使用者在檔案總管看到的名字）。 */
 export const FEATURE_FOLDER_NAMES = {
@@ -39,6 +23,50 @@ export const FEATURE_FOLDER_NAMES = {
   revisionReport: '確認同仁修改救護紀錄表',
   stemi: '心電圖STEMI篩檢',
 };
+
+/** 可攜版裡各功能歸在哪個分類資料夾（與 `make-portable.ps1` 放捷徑的位置一致，產出才會在捷徑旁邊）。 */
+const PORTABLE_CATEGORY = {
+  monthly: '報表',
+  traffic: '報表',
+  openCases: '報表',
+  revisionReport: '報表',
+  stemi: 'STEMI篩檢',
+};
+
+/**
+ * **各功能資料夾**的上一層（v1.63.0，使用者 2026-12-02 要求）。
+ *
+ * 使用者原話：「月度報表、確認紀錄表是否結案等功能，做成跟二級以上交通事故一樣，
+ * 輸出檔案都放在同一個資料夾裡面，避免我不好找東西。」——一個功能一個資料夾，
+ * 裡面是那個功能的捷徑（.bat）**和它的產出**，不必再去 `tools/ems-report/out/` 底下翻。
+ *
+ * - 專案裡：`{專案}/捷徑/`（捷徑本來就放這裡，產出跟著放進同名的子資料夾）
+ * - 可攜版：`EMS工具/`，底下再分類（`PORTABLE_CATEGORY`），產出放在該分類的捷徑旁邊
+ *
+ * ⚠ 這些資料夾裡的產出含病患資料：專案的 `.gitignore` 把 `捷徑/` 底下除了 `.bat`、
+ *   `說明.txt` 與空白範本以外的檔案都排除，**不會被 commit**。
+ * ⚠ 程式續跑用的中間檔（進度檔、追蹤清單、解鎖前後比對的 PDF）仍留在 `out/internal/`：
+ *   那些是程式自己要讀回去的，使用者不必碰，放在功能資料夾反而會被誤刪或誤寄。
+ */
+export function resolveFeatureRoot(toolDir) {
+  const parent = path.dirname(toolDir);
+  if (path.basename(toolDir) === 'ems-report' && path.basename(parent) === 'tools') {
+    return path.resolve(parent, '..', '捷徑');
+  }
+  return path.basename(toolDir) === PORTABLE_PROGRAM_FOLDER ? parent : toolDir;
+}
+
+/**
+ * 某個功能放產出的資料夾（純函式）。
+ *
+ * @param {string} toolDir 程式檔所在的資料夾
+ * @param {keyof typeof FEATURE_FOLDER_NAMES} feature
+ * @returns {string}
+ */
+export function resolveFeatureDir(toolDir, feature) {
+  const category = path.basename(toolDir) === PORTABLE_PROGRAM_FOLDER ? PORTABLE_CATEGORY[feature] : '';
+  return path.join(resolveFeatureRoot(toolDir), category, FEATURE_FOLDER_NAMES[feature]);
+}
 
 /** 目標系統（桃園市政府消防局緊急救護管理系統）。 */
 export const SITE = {
@@ -241,17 +269,17 @@ export const PATHS = {
    */
   revisionDir: path.join(TOOL_DIR, 'out', 'internal', '解鎖前後比對'),
 
-  // ── 各功能自己的資料夾（v1.63.0，見 `FEATURE_ROOT` 的說明）──────────────
+  // ── 各功能自己的資料夾（v1.63.0，見 `resolveFeatureRoot` 的說明）──────────────
   /** 月度報表：底下是每個月一包的 `{YYYY-MM}-月報表/`（見 `bundle.mjs`）。 */
-  monthlyDir: path.join(FEATURE_ROOT, FEATURE_FOLDER_NAMES.monthly),
+  monthlyDir: resolveFeatureDir(TOOL_DIR, 'monthly'),
   /** 二級以上因交通事故救護案件：每月的來文格式 Excel。 */
-  trafficDir: path.join(FEATURE_ROOT, FEATURE_FOLDER_NAMES.traffic),
+  trafficDir: resolveFeatureDir(TOOL_DIR, 'traffic'),
   /** 未結案案件統整：每個期間一份 Excel。 */
-  openCasesDir: path.join(FEATURE_ROOT, FEATURE_FOLDER_NAMES.openCases),
+  openCasesDir: resolveFeatureDir(TOOL_DIR, 'openCases'),
   /** 確認同仁修改救護紀錄表（解鎖修改紀錄）：每個期間一個資料夾（見 `revisionMonthly.mjs`）。 */
-  revisionReportDir: path.join(FEATURE_ROOT, FEATURE_FOLDER_NAMES.revisionReport),
+  revisionReportDir: resolveFeatureDir(TOOL_DIR, 'revisionReport'),
   /** 心電圖 STEMI 篩檢：每個期間一份 Excel，要人看的心電圖放在 `心電圖照片/{YYYY-MM}/`（見 `ekgStemiReport.mjs`）。 */
-  stemiDir: path.join(FEATURE_ROOT, FEATURE_FOLDER_NAMES.stemi),
+  stemiDir: resolveFeatureDir(TOOL_DIR, 'stemi'),
   /**
    * STEMI 篩檢的進度檔（一個月一份，含完整 TEMSIS 與判讀結果）。
    * 放在 `internal/` 的**子資料夾**：保留期限只清 `internal/` 最上層認得出名字的檔案，
