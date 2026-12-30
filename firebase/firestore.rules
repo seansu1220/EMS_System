@@ -198,13 +198,13 @@ service cloud.firestore {
       return exists(unlockPolicyPath()) ? get(unlockPolicyPath()).data.lockedThroughMonth : '2026-09';
     }
 
-    // 每月自動鎖定（v1.46，使用者 2026-12-03 指定）：每月 1 日台灣時間 09:00 起，上個月（含）以前一律不受理。
-    // 算法：台灣時間（UTC+8）往回推 9 小時＝伺服器時間（UTC）往回推 1 小時，落在哪個月，它的前一個月就是答案。
+    // 每月自動鎖定（v1.46；使用者 2026-12-30 改為 12 點）：每月 1 日台灣時間 12:00 起，上個月（含）以前一律不受理。
+    // 算法：台灣時間（UTC+8）往回推 12 小時＝伺服器時間（UTC）往回推 4 小時，落在哪個月，它的前一個月就是答案。
     // ⚠️ 須與 src/lib/unlockLockLogic.ts 的 autoLockedThroughMonth()、
     //    tools/ems-report/unlockQueue.mjs 的 autoLockedThroughMonth() 算法相同
     //    （時差與幾點起鎖見 src/config/constants.ts 的 UNLOCK_AUTO_LOCK）。
     function autoLockedThroughMonth() {
-      let shifted = request.time - duration.value(1, 'h');
+      let shifted = request.time - duration.value(4, 'h');
       let year = shifted.month() == 1 ? shifted.year() - 1 : shifted.year();
       let month = shifted.month() == 1 ? 12 : shifted.month() - 1;
       return string(year) + '-' + (month < 10 ? '0' + string(month) : string(month));

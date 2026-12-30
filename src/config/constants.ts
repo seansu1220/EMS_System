@@ -217,7 +217,7 @@ export const TEMSIS_CODE_LENGTH = 22;
 export const UNLOCK_LOCK_DEFAULT_THROUGH_MONTH = '2026-09';
 
 /**
- * 每月自動鎖定（v1.46，使用者 2026-12-03 指定）：**每月 1 日台灣時間 09:00 起**，
+ * 每月自動鎖定（v1.46；使用者 2026-12-30 由 9 點改為 12 點，v1.50.1）：**每月 1 日台灣時間 12:00 起**，
  * 上個月（含）以前的案件自動不受理解鎖申請，不必再到「鎖定時段」手動選。
  * 與手動設定的鎖定月份取**較晚**的那個生效。
  *
@@ -225,7 +225,7 @@ export const UNLOCK_LOCK_DEFAULT_THROUGH_MONTH = '2026-09';
  * ⚠️ 須與 `firebase/firestore.rules` 的 `autoLockedThroughMonth()`、
  * `tools/ems-report/config.mjs` 的 `UNLOCK.lock.autoLock` 一致（規則裡日固定是 1 日）。
  */
-export const UNLOCK_AUTO_LOCK = { utcOffsetHours: 8, hour: 9 } as const;
+export const UNLOCK_AUTO_LOCK = { utcOffsetHours: 8, hour: 12 } as const;
 
 /** 申請人姓名的長度上限（v1.46；安全規則同步限制）。 */
 export const UNLOCK_APPLICANT_MAX_LENGTH = 30;

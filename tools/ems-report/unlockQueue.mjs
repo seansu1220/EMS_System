@@ -65,7 +65,7 @@ export function isTemsisInLockedPeriod(temsis, lockedThroughMonth) {
 
 /**
  * 每月自動鎖定到哪個月（含）（純函式，網頁 v1.46，使用者 2026-12-03 指定）：
- * 每月 1 日台灣時間 09:00 起鎖上個月（含）以前；1 日 9 點前還是只鎖到上上個月。
+ * 每月 1 日台灣時間 12:00 起鎖上個月（含）以前；1 日 12 點前還是只鎖到上上個月。
  *
  * 算法：現在換成台灣時間再往回推 `hour` 小時，落在哪個月，它的前一個月就是答案。
  * 一律用 UTC 換算固定時差、不看這台電腦的時區，結果才跟安全規則一模一樣。
@@ -392,7 +392,7 @@ async function readLockedThroughMonth(session) {
  * @returns {Promise<QueueRequest[]>}
  */
 export async function settleLockedRequests(session, requests) {
-  // 手動設定與每月自動鎖定（每月 1 日 9 點起鎖上個月）取較晚者，v1.67.0。
+  // 手動設定與每月自動鎖定（每月 1 日 12 點起鎖上個月）取較晚者，v1.67.0。
   const lockedThroughMonth = effectiveLockedThroughMonth(await readLockedThroughMonth(session), new Date());
 
   const remaining = [];

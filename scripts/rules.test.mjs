@@ -22,7 +22,7 @@
  * 7. **鎖定時段**（v1.32）：案件月份（TEMSIS 前 6 碼）在鎖定月份（含）以前的工單誰都送不出去
  *    （尚未設定時預設鎖到 2026-09）；只有管理員與救護科管理者能改鎖定時段，且不可刪除。
  *    v1.33 起管理員與救護科管理者帶 `lockBypass: true` 可不受鎖定限制，其他人不能帶、也不能事後改成 true。
- *    v1.46 起每月 1 日台灣時間 9 點自動鎖上個月（含）以前，與手動設定取較晚者；
+ *    v1.46 起每月 1 日台灣時間 12 點自動鎖上個月（含）以前，與手動設定取較晚者；
  *    測試的月份一律依「現在」計算（`AUTO_LOCKED_MONTH`），哪一天跑都成立。
  * 8. **申請人姓名**（v1.46）：送單必填、最多 30 字，回寫結果時不可竄改。
  * 9. **數據紀錄**（v1.48）：業務人員可建表、改欄位、增改資料，不可冒名、不可刪除；
@@ -59,11 +59,11 @@ function shiftMonth(monthKey, delta) {
 }
 
 /**
- * 現在每月自動鎖定到哪個月（含）：台灣時間往回推 9 小時所在月份的前一個月。
+ * 現在每月自動鎖定到哪個月（含）：台灣時間往回推 12 小時所在月份的前一個月。
  * ⚠️ 須與規則的 autoLockedThroughMonth()、src/lib/unlockLockLogic.ts 同算法。
  */
 const AUTO_LOCKED_MONTH = (() => {
-  const shifted = new Date(Date.now() + (8 - 9) * 3_600_000);
+  const shifted = new Date(Date.now() + (8 - 12) * 3_600_000);
   const month = `${shifted.getUTCFullYear()}-${String(shifted.getUTCMonth() + 1).padStart(2, '0')}`;
   return shiftMonth(month, -1);
 })();

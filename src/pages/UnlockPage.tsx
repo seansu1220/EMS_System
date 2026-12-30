@@ -14,7 +14,7 @@
  *
  * v1.46 另外三項（使用者 2026-12-03 指定）：
  * - 申請表多一個必填的「申請人」姓名（分隊帳號常是多人共用）
- * - 每月 1 日台灣時間 9 點起自動鎖上個月（含）以前，與手動鎖定取較晚者（`effectiveLockedThroughMonth`）
+ * - 每月 1 日台灣時間 12 點起自動鎖上個月（含）以前，與手動鎖定取較晚者（`effectiveLockedThroughMonth`）
  * - 救護科電腦處理完申請時帶回同分隊還沒結案的案件，跳出提醒（`SquadOpenReminderDialog`）
  */
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
@@ -35,7 +35,7 @@ import {
 import { addSeenReminderIds, readSeenReminderIds } from '../services/squadReminderSeenStore';
 import { subscribeUnlockPolicy } from '../services/unlockPolicyService';
 import { canManageUnlockLock, canSeeAllUnlockRequests, isAdmin } from '../lib/permissions';
-import { effectiveLockedThroughMonth, formatRocMonth } from '../lib/unlockLockLogic';
+import { effectiveLockedThroughMonth, formatHourLabel, formatRocMonth } from '../lib/unlockLockLogic';
 import { describeSquadOpenCount, selectSquadReminders } from '../lib/squadReminderLogic';
 import {
   TEMSIS_CODE_LENGTH,
@@ -180,7 +180,7 @@ function applicantLabel(request: UnlockRequest): string {
   return request.applicantName || request.requestedByName;
 }
 
-/** 每隔多久重算一次「現在」：每月 1 日 9 點自動鎖定，頁面開著跨過那個時間點也要跟著變。 */
+/** 每隔多久重算一次「現在」：每月 1 日 12 點自動鎖定，頁面開著跨過那個時間點也要跟著變。 */
 const CLOCK_TICK_MS = 60_000;
 
 /** 每分鐘更新一次的現在時間。 */
@@ -297,7 +297,7 @@ export function UnlockPage() {
    */
   const lengthErrors = useMemo(() => findTemsisLengthErrors(parsed), [parsed]);
   /**
-   * 實際生效的鎖定月份（v1.46）：手動設定與每月 1 日 9 點自動鎖定取較晚者。
+   * 實際生效的鎖定月份（v1.46）：手動設定與每月 1 日 12 點自動鎖定取較晚者。
    * 還沒讀到設定時先只算自動的那段（送出按鈕在讀到之前本來就停用）。
    */
   const lockedThroughMonth = effectiveLockedThroughMonth(policy?.lockedThroughMonth ?? null, now);
@@ -384,7 +384,7 @@ export function UnlockPage() {
           執行電腦有開啟就會自動偵測並解鎖。案件狀態若變為需人工處理，請通知救護科承辦人。
         </p>
         <p className="mt-1 text-sm text-amber-700">
-          每月 1 日上午 {UNLOCK_AUTO_LOCK.hour} 點起，上個月（含）以前的案件不再受理解鎖申請。
+          每月 1 日{formatHourLabel(UNLOCK_AUTO_LOCK.hour)}起，上個月（含）以前的案件不再受理解鎖申請。
           目前 {formatRocMonth(lockedThroughMonth)}（含）以前的救護紀錄表已鎖定，有需要請洽救護科人員。
           {canManageLock && '（你有管理權限，送出不受此限制。）'}
         </p>

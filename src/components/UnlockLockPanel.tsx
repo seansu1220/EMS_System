@@ -4,13 +4,14 @@
  * 以月份為單位：鎖定到某個月＝那個月（含）以前的案件，任何人都不能再申請解鎖。
  * 判斷是否可以鎖、解鎖後退到哪個月都在 `lib/unlockLockLogic`，這裡只負責顯示與按鈕。
  *
- * v1.46 起每月 1 日 9 點**自動**鎖上個月（含）以前（使用者 2026-12-03：之後不用手動選），
+ * v1.46 起每月 1 日 12 點**自動**鎖上個月（含）以前（使用者 2026-12-03：之後不用手動選），
  * 這裡的手動設定只在要鎖得比自動更晚時才需要；自動鎖定的範圍不能用「解鎖」解開。
  */
 import { useState } from 'react';
 import { setLockedThroughMonth } from '../services/unlockPolicyService';
 import {
   autoLockedThroughMonth,
+  formatHourLabel,
   formatRocMonth,
   monthKeyOf,
   parseMonthKey,
@@ -105,7 +106,7 @@ export function UnlockLockPanel({ user, policy, now }: { user: AppUser; policy: 
       <div>
         <h2 className="text-base font-semibold text-slate-800">鎖定時段</h2>
         <p className="mt-1 text-sm text-slate-700">
-          每月自動鎖定：每月 1 日 {UNLOCK_AUTO_LOCK.hour} 點起鎖上個月（含）以前，目前自動鎖到 {formatRocMonth(autoLocked)}（含）。
+          每月自動鎖定：每月 1 日{formatHourLabel(UNLOCK_AUTO_LOCK.hour)}起鎖上個月（含）以前，目前自動鎖到 {formatRocMonth(autoLocked)}（含）。
         </p>
         <p className="text-sm text-slate-700">
           {describePolicy(policy)}（兩者取較晚的生效；只有要鎖得比自動更晚時才需要手動設定）

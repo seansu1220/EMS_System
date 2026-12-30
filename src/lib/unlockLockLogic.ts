@@ -147,6 +147,16 @@ export function effectiveLockedThroughMonth(manual: MonthKey | null, now: Date):
   return manual !== null && manual > auto ? manual : auto;
 }
 
+/**
+ * 整點小時的中文說法（純函式）：9 →「上午 9 點」、12 →「中午 12 點」、15 →「下午 3 點」。
+ *
+ * @param hour 0～23
+ */
+export function formatHourLabel(hour: number): string {
+  if (hour === 12) return '中午 12 點';
+  return hour < 12 ? `上午 ${hour} 點` : `下午 ${hour - 12} 點`;
+}
+
 /** 月份選單用的民國年清單（由新到舊）。 */
 export function rocYearOptions(firstRocYear: number, thisMonth: MonthKey): number[] {
   const parsed = parseMonthKey(thisMonth);

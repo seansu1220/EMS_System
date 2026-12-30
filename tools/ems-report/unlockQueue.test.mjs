@@ -123,25 +123,25 @@ test('立即比對：處理過的那一次不再重做，之後再按才算新�
 // ── 每月自動鎖定（v1.67.0，網頁 v1.46）──
 // 台灣時間 = UTC+8：12/1 09:00 台灣＝12/1 01:00Z。
 
-test('每月自動鎖定：1 日 9 點前只鎖到上上個月', () => {
-  assert.equal(autoLockedThroughMonth(new Date('2026-12-01T00:59:59Z')), '2026-10');
+test('每月自動鎖定：1 日 12 點前只鎖到上上個月', () => {
+  assert.equal(autoLockedThroughMonth(new Date('2026-12-01T03:59:59Z')), '2026-10');
 });
 
-test('每月自動鎖定：1 日 9 點整起鎖上個月', () => {
-  assert.equal(autoLockedThroughMonth(new Date('2026-12-01T01:00:00Z')), '2026-11');
+test('每月自動鎖定：1 日 12 點整起鎖上個月', () => {
+  assert.equal(autoLockedThroughMonth(new Date('2026-12-01T04:00:00Z')), '2026-11');
 });
 
 test('每月自動鎖定：月中照樣鎖上個月', () => {
   assert.equal(autoLockedThroughMonth(new Date('2026-12-15T06:00:00Z')), '2026-11');
 });
 
-test('每月自動鎖定：跨年——1 月 1 日 9 點起鎖去年 12 月', () => {
-  assert.equal(autoLockedThroughMonth(new Date('2027-01-01T01:00:00Z')), '2026-12');
-  assert.equal(autoLockedThroughMonth(new Date('2027-01-01T00:30:00Z')), '2026-11');
+test('每月自動鎖定：跨年——1 月 1 日 12 點起鎖去年 12 月', () => {
+  assert.equal(autoLockedThroughMonth(new Date('2027-01-01T04:00:00Z')), '2026-12');
+  assert.equal(autoLockedThroughMonth(new Date('2027-01-01T03:30:00Z')), '2026-11');
 });
 
 test('每月自動鎖定：台灣已經是 1 日、但 UTC 還在上個月最後一天時也算對', () => {
-  // 台灣 12/1 08:00＝11/30 24:00Z 前一刻：還沒到 9 點，只鎖到 10 月。
+  // 台灣 12/1 08:00＝11/30 24:00Z 前一刻：還沒到 12 點，只鎖到 10 月。
   assert.equal(autoLockedThroughMonth(new Date('2026-11-30T23:59:00Z')), '2026-10');
 });
 

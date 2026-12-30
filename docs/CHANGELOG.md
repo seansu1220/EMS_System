@@ -4,6 +4,27 @@
 
 ---
 
+## 2026-12-30　網頁 v1.50.1／小工具 v1.69.1 每月自動鎖定改為 1 日中午 12 點
+
+### 問題描述
+使用者指定：解鎖工單每月自動鎖上個月（含）以前的時間，由 1 日上午 9 點改為 1 日中午 12 點。
+
+### 根本原因
+需求調整，不是程式錯誤。頁首原本把「上午」寫死在畫面文字裡，只改數字會變成「上午 12 點」，一併處理。
+
+### 修改的檔案與內容
+- `src/config/constants.ts`：`UNLOCK_AUTO_LOCK.hour` 9 → 12。
+- `firebase/firestore.rules`：`autoLockedThroughMonth()` 由伺服器時間往回推 1 小時改為 4 小時（＝台灣時間往回推 12 小時）。
+- `tools/ems-report/config.mjs`：`UNLOCK.lock.autoLock.hour` 9 → 12；`unlockQueue.mjs` 註解同步。
+- `src/lib/unlockLockLogic.ts`：新增純函式 `formatHourLabel()`（上午／中午／下午），`UnlockPage.tsx`、`UnlockLockPanel.tsx` 改用它。
+- `tools/ems-report/unlockQueue.test.mjs`、`scripts/rules.test.mjs`：時間邊界改為 12 點。
+- `docs/SPEC.md` v1.50.1、`docs/TOOLS_SPEC.md` v1.69.1。
+
+### 注意
+正在執行的監看程式與已複製出去的可攜版仍是 9 點，要重開監看、更新可攜版才會套用。
+
+---
+
 ## 2026-12-28　小工具 v1.69.0 可攜版分資料夾放，指定拿掉的功能設防呆
 
 ### 問題描述
