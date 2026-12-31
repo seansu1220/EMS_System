@@ -17,6 +17,7 @@ import { resetStuckDevicesSafely } from './deviceReset.mjs';
 import { getRecentRange } from './dateRange.mjs';
 import { log } from './logger.mjs';
 import { gotoRecordQuery } from './navigation.mjs';
+import { createMonthlyOpenList } from './openRevisionList.mjs';
 import { checkRevisionsSafely } from './revisionCheck.mjs';
 import { handleRevisionReportRequest } from './revisionMonthly.mjs';
 import { createDailyTrigger, shouldBackupRequest } from './revisionTrack.mjs';
@@ -169,6 +170,7 @@ export async function processBatch(session, queue, requests) {
  *   ensureSignedIn?: Function, resetDevices?: Function, checkRevisions?: Function,
  *   dailyTrigger?: {isDue: () => boolean, markDone: () => void},
  *   revisionRequests?: {fetch: Function, markRunning: Function, saveResult: Function},
+ *   monthlyOpenList?: {dueMonth: Function, run: Function},
  *   handleReportRequest?: Function}} [deps]
  *   碰外部世界的事都可以換成替身，測試才跑得起來
  *   （比照 `locateUnlockTarget` 的既有作法）；`dailyTrigger` 換掉就能測「跨日」，
@@ -178,6 +180,9 @@ export async function processBatch(session, queue, requests) {
  * 解鎖前後的紀錄表（見 `revisionCheck.mjs`，使用者 2026-11-03 指定）。試跑模式不做。
  * 管理員在網頁按「立即比對」（v1.55）時，下一輪（最慢 `pollMs`）就做一次，結果寫回網頁。
  * 管理員在網頁按「匯出修改紀錄」（v1.56）時，下一輪就在本機產出 Excel（不必登入救護系統，掉線時也做）。
+ *
+ * **每月 1 日中午自動鎖定之後**（v1.70）會先確認一輪結案，再把上個月還沒結案的產成 Excel
+ * （見 `openRevisionList.mjs`）；那時掉線就等重新登入後補做。
  *
  * **每次剛登入後**（監看開啟時、掉線重新登入後）會先重置裝置管理裡
  * 卡在「持續取得資料」的裝置（見 `deviceReset.mjs`，使用者 2026-10-29 指定）。
@@ -191,6 +196,7 @@ export async function runUnlockWatch(session, queue, options, deps = {}) {
   const resetDevices = deps.resetDevices ?? resetStuckDevicesSafely;
   const checkRevisions = deps.checkRevisions ?? checkRevisionsSafely;
   const daily = deps.dailyTrigger ?? createDailyTrigger();
+  const monthlyOpenList = deps.monthlyOpenList ?? createMonthlyOpenList();
   const revisionRequests = deps.revisionRequests ?? {
     fetch: fetchRevisionCheckRequest,
     markRunning: markRevisionCheckRunning,
@@ -244,11 +250,15 @@ export async function runUnlockWatch(session, queue, options, deps = {}) {
    */
   const checkRevisionsNow = async (requestedAt) => {
     if (options.dryRun) return;
+    // 要在確認**之前**問：確認到一半才跨過鎖定時間的，那一輪不算「鎖定後確認」，留給下一輪。
+    const listMonth = await monthlyOpenList.dueMonth();
+    const checkStartedAt = new Date();
     const pendingRequest = requestedAt ?? await revisionRequests.fetch(queue);
     const claimed = pendingRequest ? await revisionRequests.markRunning(queue, pendingRequest) : false;
     const summary = await checkRevisions(session, { queue });
     if (claimed) await revisionRequests.saveResult(queue, summary);
     daily.markDone();
+    if (listMonth) await monthlyOpenList.run(queue, listMonth, checkStartedAt);
     lastHeartbeat = Date.now(); // 剛剛才操作過系統，心跳時間重算
   };
   await checkRevisionsNow();
@@ -337,6 +347,13 @@ export async function runUnlockWatch(session, queue, options, deps = {}) {
         signedInSince = null;
         continue;
       }
+    }
+
+    // 剛過每月自動鎖定的時間：先切一次頁確認真的還登入著（不然整輪都會確認失敗），再確認結案並產出未結案清單。
+    if (!options.dryRun && await monthlyOpenList.dueMonth()) {
+      await beat(session);
+      if (!(await confirmSignedIn())) continue;
+      await checkRevisionsNow();
     }
 
     // 跨日了：再確認一輪結案（掉線期間不做，等重新登入後的下一輪）。

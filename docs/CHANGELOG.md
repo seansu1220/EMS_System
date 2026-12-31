@@ -4,6 +4,27 @@
 
 ---
 
+## 2027-01-01　網頁 v1.50.2／小工具 v1.70.0 每月鎖定後直接產出未結案清單
+
+### 問題描述
+使用者要求：每月自動鎖定之後，要自動算出還有誰沒完成結案，並直接產出清單。
+
+### 根本原因
+自動鎖定只擋新的申請，沒有連動清單。原本要自己到網頁按「立即比對」、等完成，再按「下載 Excel」。
+
+### 修改的檔案與內容
+- 新增 `tools/ems-report/openRevisionList.mjs`：判斷該產哪個月、篩選、產 Excel（未結案、各分隊件數兩個分頁）、一個月只產一次、失敗隔 30 分鐘再試、不覆蓋同名檔案。
+- `tools/ems-report/unlockWatch.mjs`、`tools/duty-watch/index.mjs`：每月 1 日 12 點鎖定後，先確認一輪結案再產出；掉線時等重新登入後補做。
+- `tools/ems-report/unlockQueue.mjs`：新增 `fetchOpenRevisionRequests()`；`config.mjs`：新增 `UNLOCK.revision.openList`、`PATHS.openListStateFile`。
+- `src/components/OpenRevisionPanel.tsx`：面板補上自動產出的說明。
+- 新增 `openRevisionList.test.mjs`，`unlockWatch.test.mjs` 加 4 項；`docs/SPEC.md` v1.50.2、`docs/TOOLS_SPEC.md` v1.70.0（2.15）。
+
+### 驗證
+- 工具測試與值班監看測試全過；以真實雲端工單試產到暫存資料夾成功。
+- **未驗證**：12 點整由監看自動觸發的實際情形。正在執行的監看要重開才會有這個功能。
+
+---
+
 ## 2026-12-30　網頁 v1.50.1／小工具 v1.69.1 每月自動鎖定改為 1 日中午 12 點
 
 ### 問題描述

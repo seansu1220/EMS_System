@@ -9,6 +9,7 @@
  * v1.42 起依**申請時間**（工單 `requestedAt`，本機時區）判斷、起訖日都含（使用者 2026-12-02：依申請解鎖的時間比較好分別）；
  * 追蹤狀態 waiting／expired／gaveUp／missing（系統查不到、可能已刪除）算未結案；superseded（結案前又解鎖一次的舊版）不列，以最後一次解鎖為準。
  * 11 月申請的不管多久才結案都屬於 11 月那批：還沒結案的就在 11 月的清單裡催。
+ * ⚠️ 救護科電腦每月鎖定後自動產出的那份（`tools/ems-report/openRevisionList.mjs`，v1.50.2）口徑、欄位、檔名相同，要改一起改。
  * ⚠️ 不經網頁的本機手動解鎖沒有工單，這份清單看不到（救護科電腦的第二階段摘要才算得到）。
  */
 import type { UnlockRequest, UnlockRevisionState } from '../types/unlockRequest';

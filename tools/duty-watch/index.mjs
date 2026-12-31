@@ -46,6 +46,7 @@ import { resetStuckDevicesSafely } from '../ems-report/deviceReset.mjs';
 import { checkRevisionsSafely } from '../ems-report/revisionCheck.mjs';
 import { handleRevisionReportRequest } from '../ems-report/revisionMonthly.mjs';
 import { createDailyTrigger } from '../ems-report/revisionTrack.mjs';
+import { createMonthlyOpenList } from '../ems-report/openRevisionList.mjs';
 
 import { enableLiveLog as enableMciLiveLog } from '../mci-perm/logger.mjs';
 import {
@@ -207,21 +208,33 @@ function buildMciSide(mci) {
  * 開啟時做一次，之後**跨日才再做**；管理員在網頁按「立即比對」（v1.55）時也做，
  * 並把結果寫回網頁（每天那一輪剛好碰上就一併認領）。試跑不做。
  * 管理員按「匯出修改紀錄」（v1.56）也在這裡產出（只讀本機檔案，見 `revisionMonthly.mjs`）。
+ * 每月 1 日中午自動鎖定之後，確認完一輪再產出上個月的未結案清單（v1.70，見 `openRevisionList.mjs`）。
  *
  * @returns {() => Promise<void>} 每一輪都可以呼叫，沒到時間、也沒人按就什麼都不做
  */
 function makeRevisionChores(unlock, dryRun) {
   const daily = createDailyTrigger();
+  const monthlyOpenList = createMonthlyOpenList();
+  /** 要產清單卻發現掉線時，隔一個心跳再看：每一輪都切頁會打斷正在輸入的驗證碼。 */
+  let openListRetryAt = 0;
   return async () => {
     if (!unlock || dryRun) return;
     await handleRevisionReportRequest(unlock.queue);
     const requestedAt = await fetchRevisionCheckRequest(unlock.queue);
-    if (!requestedAt && !daily.isDue()) return;
+    const listMonth = Date.now() < openListRetryAt ? null : await monthlyOpenList.dueMonth();
+    if (!requestedAt && !listMonth && !daily.isDue()) return;
+    // 掉線了就先不做，主迴圈的心跳會請人重新登入，之後再補（不然整輪都會確認失敗）。
+    if (listMonth && !(await emsHeartbeat(unlock.session))) {
+      openListRetryAt = Date.now() + WATCH.heartbeatMs;
+      return;
+    }
+    const checkStartedAt = new Date();
     if (requestedAt) log.step('管理員在網頁上要求立即比對');
     const claimed = requestedAt ? await markRevisionCheckRunning(unlock.queue, requestedAt) : false;
     const summary = await checkRevisionsSafely(unlock.session, { queue: unlock.queue });
     if (claimed) await saveRevisionCheckResult(unlock.queue, summary);
     daily.markDone();
+    if (listMonth) await monthlyOpenList.run(unlock.queue, listMonth, checkStartedAt);
   };
 }
 

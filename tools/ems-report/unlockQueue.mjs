@@ -698,6 +698,36 @@ export function saveRevisionReportResult(session, result) {
 }
 
 /**
+ * 讀雲端上所有還沒結案的工單（鎖定後自動產出未結案清單用，v1.70.0）。
+ *
+ * 讀不到就丟錯，由呼叫端隔一段時間重試：回傳空的會變成「全部都結案了」，那是錯的。
+ *
+ * @param {QueueSession} session
+ * @param {readonly string[]} states 算未結案的追蹤狀態
+ * @returns {Promise<import('./openRevisionList.mjs').OpenRevisionRequest[]>}
+ */
+export async function fetchOpenRevisionRequests(session, states) {
+  try {
+    const snapshot = await getDocs(query(collection(session.db, COLLECTION), where('revision.state', 'in', [...states])));
+    return snapshot.docs.map((item) => {
+      const stored = item.data();
+      return {
+        temsis: String(stored.temsis ?? ''),
+        squad: String(stored.result?.squad ?? ''),
+        applicant: String(stored.applicantName || stored.requestedByName || ''),
+        reason: String(stored.reason ?? ''),
+        requestedAt: toIso(stored.requestedAt),
+        unlockedAt: toIso(stored.revision?.backedUpAt),
+        lastCheckedAt: toIso(stored.revision?.lastCheckedAt),
+        state: String(stored.revision?.state ?? ''),
+      };
+    });
+  } catch (error) {
+    throw new Error(`讀不到雲端的未結案工單（unlockQueue.fetchOpenRevisionRequests）：${error.message}`);
+  }
+}
+
+/**
  * 補讀工單上的申請人、事由與申請時間（解鎖修改紀錄用；追蹤清單沒有存事由，申請時間 v1.62.0 起才記）。
  *
  * 一張讀不到只略過那一張（報表上會寫「雲端讀不到這張工單」），不讓整份報表失敗。

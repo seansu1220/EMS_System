@@ -9,8 +9,10 @@
  * 篩選與表格內容在 `lib/openRevisionLogic`，產檔在 `services/openRevisionExport`，這裡只負責顯示與按鈕。
  */
 import { useMemo, useState } from 'react';
+import { UNLOCK_AUTO_LOCK } from '../config/constants';
 import { downloadOpenRevisionWorkbook } from '../services/openRevisionExport';
 import { countOpenBySquad, selectOpenRevisionCases } from '../lib/openRevisionLogic';
+import { formatHourLabel } from '../lib/unlockLockLogic';
 import { formatMoment, previousMonthRange, validateDateRange } from '../lib/revisionCheckLogic';
 import type { DateRange } from '../types/revisionCheck';
 import type { UnlockRequest } from '../types/unlockRequest';
@@ -65,6 +67,10 @@ export function OpenRevisionPanel({ requests }: { requests: UnlockRequest[] | nu
           用來催分隊結案。每一件只屬於它申請的那段期間：11 月申請的，到 12 月還沒結案，仍然在選 11 月時列出來。
           清單不含病患資料，不必等救護科電腦。是否結案是救護科電腦最近一次確認的結果（每天一次）；
           要最新的，先按上方「立即比對」，完成後再下載。
+        </p>
+        <p className="mt-1 text-xs text-slate-500">
+          每月 1 日{formatHourLabel(UNLOCK_AUTO_LOCK.hour)}自動鎖定後，救護科電腦的監看會自己確認一輪結案，
+          並把上個月的清單產到「捷徑\確認同仁修改救護紀錄表」資料夾，不必來這裡按；監看沒開或掉線時，會等重新登入後補產。
         </p>
       </div>
 

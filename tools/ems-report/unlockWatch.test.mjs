@@ -12,6 +12,7 @@
  *   8. 開啟時與跨日時要確認解鎖過的案件結案了沒（試跑不做）
  *   9. 管理員在網頁按「立即比對」時要做一輪並回寫結果（試跑、掉線時不做）
  *  10. 管理員按「匯出修改紀錄」每一輪都要看，掉線時也照做（不必登入）；試跑不做
+ *  11. 每月自動鎖定後，要先確認結案再產出未結案清單（掉線、試跑時不產）
  *
  * 執行：npm run tool:ems:test
  */
@@ -39,7 +40,7 @@ function stopAfter(rounds) {
 function createSpies(overrides = {}) {
   const calls = {
     fetch: 0, batch: 0, heartbeat: 0, ensure: 0, reset: [], revisions: 0,
-    requestFetch: 0, claimed: [], savedSummaries: [], reportChecks: 0,
+    requestFetch: 0, claimed: [], savedSummaries: [], reportChecks: 0, openLists: [],
   };
   return {
     calls,
@@ -66,6 +67,14 @@ function createSpies(overrides = {}) {
         return { checked: 0, compared: 0 };
       },
       dailyTrigger: overrides.dailyTrigger ?? { isDue: () => false, markDone: () => {} },
+      // 鎖定後的未結案清單：一定要換成替身，真的那支會讀雲端、寫進捷徑資料夾。預設還沒到時間。
+      monthlyOpenList: {
+        dueMonth: async () => (calls.openLists.length > 0 ? null : overrides.listMonth?.(calls) ?? null),
+        run: async (_queue, month) => {
+          calls.openLists.push({ month, revisions: calls.revisions });
+          return true;
+        },
+      },
       // 「立即比對」請求：預設沒人按；`revisionRequest(第幾次讀)` 回傳請求時間就代表有人按了。
       handleReportRequest: async () => {
         calls.reportChecks += 1;
@@ -404,4 +413,44 @@ test('匯出修改紀錄：試跑模式不做', async () => {
   await withWatchTiming({ pollMs: 0, heartbeatMs: 60 * 60 * 1000 }, () =>
     runUnlockWatch(createSession(), {}, { dryRun: true, shouldStop: stopAfter(2) }, spies.deps));
   assert.equal(spies.calls.reportChecks, 0);
+});
+
+test('鎖定後的未結案清單：到時間就先再確認一輪結案，再產出一次', async () => {
+  // 開啟時還沒到 12 點，第一輪迴圈才跨過。
+  const spies = createSpies({ listMonth: (calls) => (calls.fetch >= 1 ? '2026-12' : null) });
+  await withWatchTiming({ pollMs: 0, heartbeatMs: 60 * 60 * 1000 }, () =>
+    runUnlockWatch(createSession(), {}, { dryRun: false, shouldStop: stopAfter(4) }, spies.deps));
+  assert.deepEqual(spies.calls.openLists, [{ month: '2026-12', revisions: 2 }], '確認過第二輪之後才產，而且只產一次');
+});
+
+test('鎖定後的未結案清單：12 點過後才開監看，開啟時那一輪確認完就補產', async () => {
+  const spies = createSpies({ listMonth: () => '2026-12' });
+  await withWatchTiming({ pollMs: 0, heartbeatMs: 60 * 60 * 1000 }, () =>
+    runUnlockWatch(createSession(), {}, { dryRun: false, shouldStop: stopAfter(2) }, spies.deps));
+  assert.deepEqual(spies.calls.openLists, [{ month: '2026-12', revisions: 1 }], '不必為了清單再多確認一輪');
+});
+
+test('鎖定後的未結案清單：掉線時不產，重新登入後補產', async () => {
+  const spies = createSpies({
+    listMonth: (calls) => (calls.fetch >= 1 ? '2026-12' : null),
+    loginResult: (attempt) => (attempt === 1 ? '等不到' : '已登入'),
+  });
+  await withWatchTiming({ pollMs: 0, heartbeatMs: 60 * 60 * 1000 }, () =>
+    runUnlockWatch(createSession(), {}, { dryRun: false, shouldStop: stopAfter(1) }, spies.deps));
+  assert.deepEqual(spies.calls.openLists, [], '沒登入就不能拿舊的確認結果去產');
+
+  const recovered = createSpies({
+    listMonth: (calls) => (calls.fetch >= 1 ? '2026-12' : null),
+    loginResult: (attempt) => (attempt === 1 ? '等不到' : '已登入'),
+  });
+  await withWatchTiming({ pollMs: 0, heartbeatMs: 60 * 60 * 1000 }, () =>
+    runUnlockWatch(createSession(), {}, { dryRun: false, shouldStop: stopAfter(3) }, recovered.deps));
+  assert.equal(recovered.calls.openLists.length, 1);
+});
+
+test('鎖定後的未結案清單：試跑模式不產', async () => {
+  const spies = createSpies({ listMonth: () => '2026-12' });
+  await withWatchTiming({ pollMs: 0, heartbeatMs: 60 * 60 * 1000 }, () =>
+    runUnlockWatch(createSession(), {}, { dryRun: true, shouldStop: stopAfter(2) }, spies.deps));
+  assert.deepEqual(spies.calls.openLists, []);
 });

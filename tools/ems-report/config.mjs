@@ -278,6 +278,8 @@ export const PATHS = {
   openCasesDir: resolveFeatureDir(TOOL_DIR, 'openCases'),
   /** 確認同仁修改救護紀錄表（解鎖修改紀錄）：每個期間一個資料夾（見 `revisionMonthly.mjs`）。 */
   revisionReportDir: resolveFeatureDir(TOOL_DIR, 'revisionReport'),
+  /** 鎖定後自動產出的未結案清單做到哪個月（只有月份，見 `openRevisionList.mjs`）。 */
+  openListStateFile: path.join(TOOL_DIR, 'out', 'open-revision-list.json'),
   /** 心電圖 STEMI 篩檢：每個期間一份 Excel，要人看的心電圖放在 `心電圖照片/{YYYY-MM}/`（見 `ekgStemiReport.mjs`）。 */
   stemiDir: resolveFeatureDir(TOOL_DIR, 'stemi'),
   /**
@@ -1109,6 +1111,23 @@ export const UNLOCK = {
       maxEditChars: 60,
       /** 逐字比對最多比幾格（兩邊字數相乘，約 2000 字對 2000 字）；超過就寫「內容太長，沒有逐字比對」。 */
       maxCells: 4_000_000,
+    },
+    /**
+     * **鎖定後自動產出未結案清單**（v1.70.0，使用者 2027-01-01 指定；`openRevisionList.mjs`）：
+     * 每月自動鎖定（`UNLOCK.lock.autoLock`）之後，監看先確認一輪結案，再產出上個月申請、還沒結案的 Excel，
+     * 放在 `PATHS.revisionReportDir`。不含病患資料。
+     */
+    openList: {
+      /** 算未結案的追蹤狀態；⚠ 須與網頁 `src/lib/openRevisionLogic.ts` 的 `OPEN_STATES` 一致。 */
+      states: ['waiting', 'expired', 'gaveUp', 'missing'],
+      /** 檔名開頭（同網頁下載的檔名）；後面接期間。 */
+      fileNamePrefix: '未結案清單',
+      sheetName: '未結案',
+      squadSheetName: '各分隊件數',
+      /** 鎖定時監看沒開或掉線，幾天內開啟都會補產；再久就不補（早就處理完了）。 */
+      catchUpDays: 15,
+      /** 產出失敗後隔多久再試（每試一次都要重新確認一輪結案，不能每一輪都試）。 */
+      retryMs: 30 * 60 * 1000,
     },
     /**
      * **解鎖修改紀錄**（v1.56.0，使用者 2026-11-03 指定）：每月初匯出上個月（可調到日）的
