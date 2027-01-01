@@ -846,7 +846,7 @@ export const UNLOCK = {
     lookupVersion: 2,
     /**
      * 救護狀態裡代表測試案件的字樣（`已填寫(測)`）。改成測試案件的不算未結案、不比對，
-     * 清單另外放一張（使用者 2027-01-01 指定）。
+     * 不列進清單，只記在追蹤清單裡（使用者 2027-01-01 指定）。
      */
     testStatusMarker: '(測)',
     /**
@@ -1139,13 +1139,11 @@ export const UNLOCK = {
     openList: {
       /** 算未結案的追蹤狀態；⚠ 須與網頁 `src/lib/openRevisionLogic.ts` 的 `OPEN_STATES` 一致。 */
       states: ['waiting', 'expired', 'gaveUp', 'missing'],
-      /** 另外列在「測試案件」分頁的狀態（不算未結案）；⚠ 同樣須與網頁一致。 */
+      /** 已改成測試案件的狀態：不算未結案、不列進 Excel，只在終端機印件數。 */
       testStates: ['testCase'],
       /** 檔名開頭（同網頁下載的檔名）；後面接期間。 */
       fileNamePrefix: '未結案清單',
       sheetName: '未結案',
-      testSheetName: '測試案件',
-      squadSheetName: '各分隊件數',
       /** 鎖定時監看沒開或掉線，幾天內開啟都會補產；再久就不補（早就處理完了）。 */
       catchUpDays: 15,
       /** 產出失敗後隔多久再試（每試一次都要重新確認一輪結案，不能每一輪都試）。 */

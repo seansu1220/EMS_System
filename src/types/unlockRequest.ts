@@ -74,7 +74,7 @@ export interface UnlockRequestResult {
  * - `expired`：解鎖後太久都沒結案，不再追
  * - `gaveUp`：比對一直失敗，要救護科自己到系統看
  * - `missing`：以 TEMSIS 一直查不到這張紀錄表（多半是重複登打被刪掉），停止比對，要救護科到系統確認（v1.65.0）
- * - `testCase`：已改成測試案件，不算未結案，清單另外放一張；近期的每次確認都會重看有沒有改回正式（v1.51.1）
+ * - `testCase`：已改成測試案件，不算未結案，不列進清單；近期的每次確認都會重看有沒有改回正式（v1.51.1）
  */
 export type UnlockRevisionState = 'waiting' | 'compared' | 'superseded' | 'expired' | 'gaveUp' | 'missing' | 'testCase';
 

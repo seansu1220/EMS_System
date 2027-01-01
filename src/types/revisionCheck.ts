@@ -67,7 +67,7 @@ export interface OpenRevisionCase {
   /**
    * 追蹤狀態：`waiting` 等結案；`expired`、`gaveUp` 目前不會出現（見 TOOLS_SPEC 2.13），出現時照樣列出；
    * `missing`＝系統查不到這張紀錄表（可能已刪除，v1.65.0），也列出來讓人確認；
-   * `testCase`＝已改成測試案件，只出現在另外那張「測試案件」（v1.51.1）。
+   * `testCase`＝已改成測試案件，不列進清單、只算件數（v1.51.1）。
    */
   state: 'waiting' | 'expired' | 'gaveUp' | 'missing' | 'testCase';
 }

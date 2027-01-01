@@ -47,7 +47,7 @@ import { extractLabeledCode, isSameCode, maskCode } from './sheetFields.mjs';
 /** 沒結案時清單上的備註（寫給催結案的人看；一般查得到的不必備註）。 */
 const LOOKUP_NOTES = {
   normal: null,
-  // 測試案件另外列一張，不在未結案清單上（見 `isTestCase`）。
+  // 測試案件不在未結案清單上（見 `isTestCase`）。
   test: null,
   case: '用 TEMSIS 查不到，但案件裡還有這張，還沒結案',
   gone: '不用催：一般案件、測試案件、案件裡面都查過，已經沒有這張紀錄表，應該是同仁刪掉了',

@@ -11,7 +11,7 @@ import path from 'node:path';
 import ExcelJS from 'exceljs';
 import {
   buildOpenListRows,
-  buildSquadRows,
+  countBySquad,
   createMonthlyOpenList,
   dueListMonth,
   selectOpenListCases,
@@ -85,22 +85,17 @@ test('備註：鎖定後有確認到的留白，沒確認到的要寫明，不�
   assert.equal(notes[4], '這次查詢出錯');
 });
 
-test('各分隊件數：件數多的在前，申請人去重', () => {
-  assert.deepEqual(buildSquadRows([
-    openRequest({ squad: '' }),
-    openRequest(),
-    openRequest(),
-    openRequest({ applicant: '測試員乙' }),
-  ]), [['測試甲分隊', 3, '測試員甲、測試員乙'], ['分隊不明', 1, '測試員甲']]);
+test('各分隊件數：件數多的在前，分隊讀不到的另計', () => {
+  assert.deepEqual(countBySquad([openRequest({ squad: '' }), openRequest(), openRequest()]), [['測試甲分隊', 2], ['分隊不明', 1]]);
 });
 
-test('產檔：TEMSIS 是文字、兩個分頁都在；已有同名檔案時不覆蓋', () => withTempDir(async (dir) => {
+test('產檔：TEMSIS 是文字、只有一個分頁；已有同名檔案時不覆蓋', () => withTempDir(async (dir) => {
   const first = await writeOpenRevisionList([openRequest()], '2026-12', LOCKED_AT, { outputDir: dir });
   assert.equal(path.basename(first.filePath), '未結案清單_2026-12-01至2026-12-31.xlsx');
   assert.equal(first.count, 1);
   const workbook = new ExcelJS.Workbook();
   await workbook.xlsx.readFile(first.filePath);
-  assert.deepEqual(workbook.worksheets.map((sheet) => sheet.name), ['未結案', '測試案件', '各分隊件數']);
+  assert.deepEqual(workbook.worksheets.map((sheet) => sheet.name), ['未結案']);
   assert.strictEqual(workbook.getWorksheet('未結案').getCell('B3').value, '2026121510100310380001');
   assert.equal(workbook.getWorksheet('未結案').getCell('D2').value, '申請人');
   assert.equal(workbook.getWorksheet('未結案').getCell('D3').value, '測試員甲');
@@ -112,18 +107,16 @@ test('產檔：TEMSIS 是文字、兩個分頁都在；已有同名檔案時不�
   assert.deepEqual(await fs.readFile(first.filePath), before, '使用者先下載的那份要原封不動');
 }));
 
-test('測試案件放另一張，不算進未結案與各分隊件數', () => withTempDir(async (dir) => {
+test('測試案件不列進 Excel，只回報件數', () => withTempDir(async (dir) => {
   const result = await writeOpenRevisionList([
     openRequest(),
-    openRequest({ temsis: '2026121510100310380002', squad: '測試乙分隊', state: 'testCase' }),
+    openRequest({ squad: '測試乙分隊', state: 'testCase' }),
     openRequest({ state: 'testCase', requestedAt: new Date(2026, 10, 30).toISOString() }),
   ], '2026-12', LOCKED_AT, { outputDir: dir });
   assert.deepEqual([result.count, result.testCount, result.squadRows.length], [1, 1, 1]);
   const workbook = new ExcelJS.Workbook();
   await workbook.xlsx.readFile(result.filePath);
   assert.equal(workbook.getWorksheet('未結案').rowCount, 3);
-  assert.equal(workbook.getWorksheet('測試案件').getCell('B3').value, '2026121510100310380002');
-  assert.match(workbook.getWorksheet('測試案件').getCell('H3').value, /目前是測試案件/);
 }));
 
 test('沒確認到的件數：查詢出錯、進不了案件的算，案件裡找到的不算', () => withTempDir(async (dir) => {

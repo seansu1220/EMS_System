@@ -172,7 +172,7 @@ async function checkOne(session, entry, probe) {
     ...NOT_FOUND_RESET,
   };
   if (isTestCase(lookup, status)) {
-    log.info(`　TEMSIS ${maskCode(entry.temsis)}：已改成測試案件（救護狀態「${status}」），不算未結案，另外列在「測試案件」`);
+    log.info(`　TEMSIS ${maskCode(entry.temsis)}：已改成測試案件（救護狀態「${status}」），不算未結案，之後會再重看`);
     return { ...checked, state: /** @type {const} */ ('testCase'), cloudSynced: !entry.requestId };
   }
   if (entry.state === 'testCase') log.warn(`　TEMSIS ${maskCode(entry.temsis)}：已從測試案件改回正式案件，恢復追蹤`);

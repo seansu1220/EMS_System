@@ -12,12 +12,10 @@ import {
   openRevisionColumnWidths,
   openRevisionFileName,
   openRevisionTitle,
-  testRevisionTitle,
 } from '../lib/openRevisionLogic';
 
 /** 分頁名稱。 */
 const SHEET_NAME = '未結案';
-const TEST_SHEET_NAME = '測試案件';
 
 type SheetLibrary = typeof import('xlsx');
 
@@ -36,18 +34,15 @@ function buildCaseSheet(XLSX: SheetLibrary, title: string, cases: readonly OpenR
 }
 
 /**
- * 產出未結案清單並下載：「未結案」一張，已改成測試案件的另外放「測試案件」一張（使用者 2027-01-01 指定不要混在一起）。
+ * 產出未結案清單並下載。只有「未結案」一個分頁，已改成測試案件的不列（使用者 2027-01-01 指定）。
  *
  * @throws 產檔或下載失敗時（訊息註明發生位置）
  */
-export async function downloadOpenRevisionWorkbook(
-  cases: readonly OpenRevisionCase[], testCases: readonly OpenRevisionCase[], range: DateRange,
-): Promise<void> {
+export async function downloadOpenRevisionWorkbook(cases: readonly OpenRevisionCase[], range: DateRange): Promise<void> {
   try {
     const XLSX = await import('xlsx');
     const workbook = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(workbook, buildCaseSheet(XLSX, openRevisionTitle(cases, range), cases), SHEET_NAME);
-    XLSX.utils.book_append_sheet(workbook, buildCaseSheet(XLSX, testRevisionTitle(testCases, range), testCases), TEST_SHEET_NAME);
     XLSX.writeFile(workbook, openRevisionFileName(range), { compression: true });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
