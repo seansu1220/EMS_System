@@ -4,6 +4,28 @@
 
 ---
 
+## 2027-01-01　網頁 v1.51.1／小工具 v1.71.1 改成測試案件的另外放一張表
+
+### 問題描述
+使用者指定：已改成測試案件的另外放一張表，不要跟未結案混在一起；但期間內的測試案件仍要重看，有沒有從測試改回正式卻沒結案。
+
+### 根本原因
+需求調整。v1.71.0 查得到測試案件了，但仍當成還沒結案，繼續追並列在清單上。
+
+### 修改的檔案與內容
+- `revisionLookup.mjs`：新增 `isTestCase()`；`config.mjs`：新增 `testStatusMarker`、`testRecheckMonths`、`openList.testStates`、`testSheetName`。
+- `revisionCheck.mjs`、`revisionTrack.mjs`：測試案件標成新狀態 `testCase`，不算未結案、不比對；上個月 1 日起解鎖的每次確認都重看，改回正式就恢復追蹤。
+- `openRevisionList.mjs`：Excel 多「測試案件」分頁。
+- 網頁 `openRevisionLogic.ts`、`openRevisionExport.ts`、`OpenRevisionPanel.tsx`、`constants.ts`、`unlockRequestService.ts` 與型別：同步加「測試案件」分頁與件數。
+- 補測試；`docs/SPEC.md` v1.51.1、`docs/TOOLS_SPEC.md` v1.71.1。
+
+### 驗證
+- 工具測試 717 項、值班監看測試 20 項全過，網頁編譯通過。
+- 2027-01-01 22:31 在使用者電腦實跑：未結案 4 件、測試案件 6 件分兩張；已標成測試案件的 6 件有重看，目前都還是測試案件。
+- **未驗證**：測試案件改回正式案件後恢復追蹤，目前沒有實例，只有自動測試驗過「會重看」。網頁下載的兩個分頁只通過編譯，還沒實際下載看過。
+
+---
+
 ## 2027-01-01　網頁 v1.51.0／小工具 v1.71.0 未結案清單：查不到的先確認清楚，加申請人欄
 
 ### 問題描述

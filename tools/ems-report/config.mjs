@@ -844,6 +844,16 @@ export const UNLOCK = {
      * 第 2 版：加上測試案件、進案件核對（第 1 版只用 TEMSIS 查一般案件）。
      */
     lookupVersion: 2,
+    /**
+     * 救護狀態裡代表測試案件的字樣（`已填寫(測)`）。改成測試案件的不算未結案、不比對，
+     * 清單另外放一張（使用者 2027-01-01 指定）。
+     */
+    testStatusMarker: '(測)',
+    /**
+     * 測試案件還要重看幾個月：從幾個月前的 1 日起解鎖的，每次確認都重看有沒有改回正式案件。
+     * 1＝上個月與這個月（清單催的就是這兩個月）；再早的不看，免得越積越多、每天都查一長串。
+     */
+    testRecheckMonths: 1,
     /** 「已結案」的寫法（比對前去空白；開頭相符即算，`已結案(測)` 也算）。 */
     closedStatus: '已結案',
     /**
@@ -1129,9 +1139,12 @@ export const UNLOCK = {
     openList: {
       /** 算未結案的追蹤狀態；⚠ 須與網頁 `src/lib/openRevisionLogic.ts` 的 `OPEN_STATES` 一致。 */
       states: ['waiting', 'expired', 'gaveUp', 'missing'],
+      /** 另外列在「測試案件」分頁的狀態（不算未結案）；⚠ 同樣須與網頁一致。 */
+      testStates: ['testCase'],
       /** 檔名開頭（同網頁下載的檔名）；後面接期間。 */
       fileNamePrefix: '未結案清單',
       sheetName: '未結案',
+      testSheetName: '測試案件',
       squadSheetName: '各分隊件數',
       /** 鎖定時監看沒開或掉線，幾天內開啟都會補產；再久就不補（早就處理完了）。 */
       catchUpDays: 15,

@@ -242,10 +242,15 @@ test('一直查不到：連續夠多次、跨夠多天、同一輪有別件查�
 
 test('以前標成「系統查不到」的：找法升版後重查一次，查過或又解鎖過的不再查', () => {
   const now = new Date('2027-01-01T04:00:00Z');
-  const config = { ...CONFIG, maxWaitDays: null, lookupVersion: 2 };
+  const config = { ...CONFIG, maxWaitDays: null, lookupVersion: 2, testRecheckMonths: 1 };
   const plan = (entries) => planRevisionWork({ formatVersion: 1, entries }, now, config).toCheck.length;
   const missing = makeEntry({ state: 'missing' });
   assert.equal(plan([missing]), 1);
   assert.equal(plan([{ ...missing, lookupVersion: 2 }]), 0);
   assert.equal(plan([missing, makeEntry({ version: 2, state: 'compared' })]), 0);
+  // 測試案件：上個月起解鎖的每次都重看有沒有改回正式，更早的不看。
+  const testCase = (unlockedAt) => makeEntry({ state: 'testCase', unlockedAt: unlockedAt.toISOString(), lastCheckedAt: null });
+  assert.equal(plan([testCase(new Date(2026, 11, 1, 0, 5))]), 1);
+  assert.equal(plan([testCase(new Date(2026, 10, 30, 23, 0))]), 0);
+  assert.equal(countDueToday({ formatVersion: 1, entries: [testCase(new Date(2026, 11, 5))] }, now, config), 0, '不為測試案件特地登入');
 });

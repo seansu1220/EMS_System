@@ -18,7 +18,7 @@ import fs from 'node:fs/promises';
 import { UNLOCK } from './config.mjs';
 import { log } from './logger.mjs';
 import { extractPdfItems } from './pdfText.mjs';
-import { locateSheet, lookupNote, SheetNotFoundError } from './revisionLookup.mjs';
+import { isTestCase, locateSheet, lookupNote, SheetNotFoundError } from './revisionLookup.mjs';
 import {
   isClosedStatus,
   loadTracker,
@@ -171,6 +171,11 @@ async function checkOne(session, entry, probe) {
     lastError: null,
     ...NOT_FOUND_RESET,
   };
+  if (isTestCase(lookup, status)) {
+    log.info(`　TEMSIS ${maskCode(entry.temsis)}：已改成測試案件（救護狀態「${status}」），不算未結案，另外列在「測試案件」`);
+    return { ...checked, state: /** @type {const} */ ('testCase'), cloudSynced: !entry.requestId };
+  }
+  if (entry.state === 'testCase') log.warn(`　TEMSIS ${maskCode(entry.temsis)}：已從測試案件改回正式案件，恢復追蹤`);
   if (!isClosedStatus(status, UNLOCK.revision.closedStatus)) {
     const checkNote = lookupNote(lookup);
     log.info(`　TEMSIS ${maskCode(entry.temsis)}：案件未結案（救護狀態「${status}」），下次再看${checkNote ? `　※${checkNote}` : ''}`);

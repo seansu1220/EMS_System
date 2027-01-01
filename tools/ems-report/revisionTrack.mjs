@@ -16,11 +16,12 @@ import path from 'node:path';
 import { clampEndToQueryLimit, padRange } from './dateRange.mjs';
 
 /**
- * @typedef {'waiting'|'compared'|'superseded'|'expired'|'gaveUp'|'missing'} RevisionState
+ * @typedef {'waiting'|'compared'|'superseded'|'expired'|'gaveUp'|'missing'|'testCase'} RevisionState
  *   `waiting`＝還沒結案，下次再查；`compared`＝已比對；
  *   `superseded`＝還沒等到這一版結案就又被解鎖了（有下一版），改拿下一版的備份來比；
  *   `expired`＝等太久都沒結案；`gaveUp`＝連續失敗太多次，要人來看；
- *   `missing`＝以 TEMSIS 一直查不到這張紀錄表（多半是重複登打被刪掉了），停止追蹤（v1.65.0，見 `planNotFound`）
+ *   `missing`＝以 TEMSIS 一直查不到這張紀錄表（多半是重複登打被刪掉了），停止追蹤（v1.65.0，見 `planNotFound`）；
+ *   `testCase`＝已改成測試案件：不算未結案、不比對，但近期的每次都會重看有沒有改回正式（v1.71.1）
  */
 
 /**
@@ -304,13 +305,25 @@ export function pickStaleComparisons(tracker, ruleVersion) {
     && entry.refreshFailedVersion !== ruleVersion);
 }
 
+/** 同一件之後又解鎖過（有更新的版本）：那張已經另外在追，舊的不必再查。 */
+function hasNewerVersion(tracker, entry) {
+  return tracker.entries.some((item) => item.temsis === entry.temsis && item.version > entry.version);
+}
+
+/**
+ * 測試案件要不要重看有沒有改回正式案件（使用者 2027-01-01 指定）：
+ * 只看 `testRecheckMonths` 個月前的 1 日之後解鎖的。
+ */
+function needsTestRecheck(tracker, entry, now, config) {
+  const since = new Date(now.getFullYear(), now.getMonth() - config.testRecheckMonths, 1);
+  return new Date(entry.unlockedAt) >= since && !hasNewerVersion(tracker, entry);
+}
+
 /**
  * 以前用舊方法標成「系統查不到」的，要不要用新方法重查一次（v1.71.0：多了測試案件與進案件核對）。
- * 之後又解鎖過（有更新的版本）的不必：那張已經另外在追。
  */
 function needsNewLookup(tracker, entry, config) {
-  return (entry.lookupVersion ?? 1) < config.lookupVersion
-    && !tracker.entries.some((item) => item.temsis === entry.temsis && item.version > entry.version);
+  return (entry.lookupVersion ?? 1) < config.lookupVersion && !hasNewerVersion(tracker, entry);
 }
 
 /**
@@ -335,7 +348,8 @@ export function planRevisionWork(tracker, now, config) {
       if (next) toCompareOffline.push({ entry, next });
       continue;
     }
-    if (entry.state === 'missing' && needsNewLookup(tracker, entry, config)) {
+    if ((entry.state === 'missing' && needsNewLookup(tracker, entry, config))
+      || (entry.state === 'testCase' && needsTestRecheck(tracker, entry, now, config))) {
       toCheck.push(entry);
       continue;
     }
@@ -359,8 +373,9 @@ export function planRevisionWork(tracker, now, config) {
 export function countDueToday(tracker, now, config) {
   const today = localDateKey(now);
   const { toCheck, toCompareOffline } = planRevisionWork(tracker, now, config);
-  const unchecked = toCheck.filter((entry) => !entry.lastCheckedAt
-    || localDateKey(new Date(entry.lastCheckedAt)) !== today);
+  // 只剩測試案件要重看時，不值得為它特地登入一次。
+  const unchecked = toCheck.filter((entry) => entry.state !== 'testCase'
+    && (!entry.lastCheckedAt || localDateKey(new Date(entry.lastCheckedAt)) !== today));
   return unchecked.length + toCompareOffline.length;
 }
 

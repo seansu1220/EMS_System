@@ -7,7 +7,7 @@
  *
  * 篩選口徑與救護科電腦的 `tools/ems-report/revisionBatch.mjs` 一致：
  * v1.42 起依**申請時間**（工單 `requestedAt`，本機時區）判斷、起訖日都含（使用者 2026-12-02：依申請解鎖的時間比較好分別）；
- * 追蹤狀態 waiting／expired／gaveUp／missing（系統查不到、可能已刪除）算未結案；superseded（結案前又解鎖一次的舊版）不列，以最後一次解鎖為準。
+ * 追蹤狀態 waiting／expired／gaveUp／missing（系統查不到、可能已刪除）算未結案；testCase（已改成測試案件）不算未結案，另外放一張；superseded（結案前又解鎖一次的舊版）不列，以最後一次解鎖為準。
  * 11 月申請的不管多久才結案都屬於 11 月那批：還沒結案的就在 11 月的清單裡催。
  * ⚠️ 救護科電腦每月鎖定後自動產出的那份（`tools/ems-report/openRevisionList.mjs`，v1.50.2）口徑、欄位、檔名相同，要改一起改。
  * ⚠️ 不經網頁的本機手動解鎖沒有工單，這份清單看不到（救護科電腦的第二階段摘要才算得到）。
@@ -29,8 +29,11 @@ const OPEN_STATES: readonly OpenRevisionCase['state'][] = ['waiting', 'expired',
 /** Excel 欄寬（字寬單位）的上下限：太窄看不到、太寬要一直往右捲。 */
 const COLUMN_WIDTH = { min: 8, max: 50, padding: 2 } as const;
 
-function isOpenState(state: UnlockRevisionState): state is OpenRevisionCase['state'] {
-  return (OPEN_STATES as readonly string[]).includes(state);
+/** 已改成測試案件的狀態：不算未結案，另外放一張。 */
+const TEST_STATES: readonly OpenRevisionCase['state'][] = ['testCase'];
+
+function isOneOf(state: UnlockRevisionState, wanted: readonly OpenRevisionCase['state'][]): state is OpenRevisionCase['state'] {
+  return (wanted as readonly string[]).includes(state);
 }
 
 /** ISO 字串 → 本機時區的 `YYYY-MM-DD`；空字串或不合法回傳 null。 */
@@ -46,10 +49,21 @@ function isoToDateKey(iso: string): string | null {
  * @param range 這一批的期間（依申請時間，起訖日都含）
  */
 export function selectOpenRevisionCases(requests: readonly UnlockRequest[], range: DateRange): OpenRevisionCase[] {
+  return selectCases(requests, range, OPEN_STATES);
+}
+
+/** 挑出這段期間申請、已改成測試案件的工單（排序同上）。 */
+export function selectTestRevisionCases(requests: readonly UnlockRequest[], range: DateRange): OpenRevisionCase[] {
+  return selectCases(requests, range, TEST_STATES);
+}
+
+function selectCases(
+  requests: readonly UnlockRequest[], range: DateRange, states: readonly OpenRevisionCase['state'][],
+): OpenRevisionCase[] {
   const cases: OpenRevisionCase[] = [];
   for (const request of requests) {
     const { revision } = request;
-    if (!revision || !isOpenState(revision.state)) continue;
+    if (!revision || !isOneOf(revision.state, states)) continue;
     const day = isoToDateKey(request.requestedAt);
     if (!day || day < range.start || day > range.end) continue;
     cases.push({
@@ -78,6 +92,7 @@ export function formatDateTime(iso: string): string {
 /** 備註欄（與救護科電腦的說法一致）。 */
 export function openRevisionNote(item: OpenRevisionCase): string {
   if (item.checkNote) return item.checkNote;
+  if (item.state === 'testCase') return `${formatDateTime(item.lastCheckedAt)} 確認，目前是測試案件`;
   if (item.state === 'expired') return '解鎖太久沒結案，已停止追蹤';
   if (item.state === 'gaveUp') return '比對一直失敗，請到系統核對';
   if (item.state === 'missing') return '系統查不到這張紀錄表（可能已刪除），請到系統確認';
@@ -87,6 +102,11 @@ export function openRevisionNote(item: OpenRevisionCase): string {
 /** Excel 第 1 列的大標。 */
 export function openRevisionTitle(cases: readonly OpenRevisionCase[], range: DateRange): string {
   return `解鎖後未結案（${range.start} ~ ${range.end} 申請的，依申請時間；共 ${cases.length} 件）`;
+}
+
+/** 「測試案件」分頁第 1 列的大標。 */
+export function testRevisionTitle(cases: readonly OpenRevisionCase[], range: DateRange): string {
+  return `已改成測試案件，不算未結案（${range.start} ~ ${range.end} 申請的；共 ${cases.length} 件）`;
 }
 
 /** 編號：補零到至少 2 位，件數破百補到 3 位（與救護科電腦的編號同一套）。 */

@@ -53,7 +53,7 @@ function toIso(value: unknown): string {
 }
 
 /** 認得的比對狀態；不認得的一律當「等待結案」，不會讓畫面壞掉。 */
-const REVISION_STATES: readonly UnlockRevisionState[] = ['waiting', 'compared', 'superseded', 'expired', 'gaveUp', 'missing'];
+const REVISION_STATES: readonly UnlockRevisionState[] = ['waiting', 'compared', 'superseded', 'expired', 'gaveUp', 'missing', 'testCase'];
 
 /** Firestore 的 `revision` 欄位 → 強型別；不是物件就當沒有。 */
 function mapRevision(value: unknown): UnlockRequestRevision | null {

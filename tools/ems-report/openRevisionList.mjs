@@ -6,6 +6,7 @@
  *
  * - 篩選口徑、欄位與檔名跟網頁「下載未結案清單」一致（`src/lib/openRevisionLogic.ts`），兩邊改一邊就要改兩邊；
  *   這裡多一個「各分隊件數」分頁（哪一隊幾件、是誰申請的），催結案時直接看得到要找誰
+ * - 已改成測試案件的另外放「測試案件」分頁，不算未結案（v1.71.1）
  * - 一個月只產一次，做過哪個月記在 `PATHS.openListStateFile`；12 點時監看沒開或掉線，之後開啟／重新登入時補產
  * - 已經有同名的檔案（例如自己先從網頁下載、寫過註記）**不覆蓋**，另存一份帶時間的
  *
@@ -105,6 +106,7 @@ function isUnconfirmed(item, checkStartedAt) {
 /** 備註欄（除了最後一種，說法同網頁 `openRevisionNote`）。 */
 function describeNote(item, checkStartedAt) {
   if (item.checkNote) return item.checkNote;
+  if (item.state === 'testCase') return `${formatDateTime(item.lastCheckedAt)} 確認，目前是測試案件`;
   if (item.state === 'expired') return '解鎖太久沒結案，已停止追蹤';
   if (item.state === 'gaveUp') return '比對一直失敗，請到系統核對';
   if (item.state === 'missing') return '系統查不到這張紀錄表（可能已刪除），請到系統確認';
@@ -148,16 +150,25 @@ export function buildSquadRows(cases) {
     .sort((left, right) => right[1] - left[1] || left[0].localeCompare(right[0], 'zh-Hant'));
 }
 
-/** 建立活頁簿：未結案、各分隊件數兩個分頁。 */
-function buildWorkbook(cases, range, checkStartedAt) {
-  const { sheetName, squadSheetName } = UNLOCK.revision.openList;
+/** 加一張案件清單分頁（欄位同 {@link OPEN_LIST_COLUMNS}，開篩選、凍結標題）。 */
+function addCaseSheet(workbook, sheetName, title, cases, checkStartedAt) {
+  const rows = buildOpenListRows(cases, checkStartedAt);
+  const sheet = buildListSheet(workbook, sheetName, title, OPEN_LIST_COLUMNS, rows, { wideColumns: ['申請事由', '備註'] });
+  sheet.autoFilter = { from: { row: 2, column: 1 }, to: { row: 2 + rows.length, column: OPEN_LIST_COLUMNS.length } };
+  sheet.views = [{ state: 'frozen', ySplit: 2 }];
+}
+
+/** 建立活頁簿：未結案、測試案件、各分隊件數（只算未結案）三個分頁。 */
+function buildWorkbook(cases, testCases, range, checkStartedAt) {
+  const { sheetName, testSheetName, squadSheetName } = UNLOCK.revision.openList;
   const workbook = new ExcelJS.Workbook();
   const title = `解鎖後未結案（${range.start} ~ ${range.end} 申請的，依申請時間；共 ${cases.length} 件）`
     + `　${formatDateTime(checkStartedAt.toISOString())} 鎖定後確認`;
-  const rows = buildOpenListRows(cases, checkStartedAt);
-  const listSheet = buildListSheet(workbook, sheetName, title, OPEN_LIST_COLUMNS, rows, { wideColumns: ['申請事由', '備註'] });
-  listSheet.autoFilter = { from: { row: 2, column: 1 }, to: { row: 2 + rows.length, column: OPEN_LIST_COLUMNS.length } };
-  listSheet.views = [{ state: 'frozen', ySplit: 2 }];
+  addCaseSheet(workbook, sheetName, title, cases, checkStartedAt);
+  addCaseSheet(
+    workbook, testSheetName, `已改成測試案件，不算未結案（${range.start} ~ ${range.end} 申請的；共 ${testCases.length} 件）`,
+    testCases, checkStartedAt,
+  );
   buildListSheet(workbook, squadSheetName, '各分隊未結案件數', SQUAD_COLUMNS, buildSquadRows(cases), { wideColumns: ['申請人'] });
   return workbook;
 }
@@ -182,24 +193,28 @@ async function pickFilePath(outputDir, range, now) {
 /**
  * 產出某個月的未結案清單。
  *
- * @param {OpenRevisionRequest[]} requests 雲端上所有還沒結案的工單
+ * @param {OpenRevisionRequest[]} requests 雲端上所有還沒結案、與已改成測試案件的工單
  * @param {string} month `YYYY-MM`
  * @param {Date} checkStartedAt 鎖定後那一輪確認的開始時間
  * @param {{outputDir?: string, now?: Date}} [options]
- * @returns {Promise<{filePath: string, count: number, unconfirmed: number, squadRows: [string, number, string][]}>}
+ * @returns {Promise<{filePath: string, count: number, testCount: number, unconfirmed: number, squadRows: [string, number, string][]}>}
  */
 export async function writeOpenRevisionList(requests, month, checkStartedAt, options = {}) {
   const outputDir = options.outputDir ?? PATHS.revisionReportDir;
   const [year, monthNumber] = month.split('-').map(Number);
   const range = getMonthRange(year, monthNumber);
-  const cases = selectOpenListCases(requests, range);
+  const { testStates } = UNLOCK.revision.openList;
+  const inRange = selectOpenListCases(requests, range);
+  const cases = inRange.filter((item) => !testStates.includes(item.state));
+  const testCases = inRange.filter((item) => testStates.includes(item.state));
   try {
     await fs.mkdir(outputDir, { recursive: true });
     const filePath = await pickFilePath(outputDir, range, options.now ?? new Date());
-    await buildWorkbook(cases, range, checkStartedAt).xlsx.writeFile(filePath);
+    await buildWorkbook(cases, testCases, range, checkStartedAt).xlsx.writeFile(filePath);
     return {
       filePath,
       count: cases.length,
+      testCount: testCases.length,
       unconfirmed: cases.filter((item) => isUnconfirmed(item, checkStartedAt)).length,
       squadRows: buildSquadRows(cases),
     };
@@ -222,6 +237,7 @@ async function readLastDoneMonth(stateFile) {
 /** 在終端機回報結果（只印件數與分隊）。 */
 function reportOutcome(result) {
   log.ok(`未結案清單已產出：${path.relative(process.cwd(), result.filePath)}`);
+  if (result.testCount > 0) log.info(`另有 ${result.testCount} 件已改成測試案件，列在「測試案件」分頁，不算未結案。`);
   if (result.count === 0) {
     log.ok('上個月申請解鎖的都已經結案。');
     return;
@@ -259,7 +275,8 @@ export function createMonthlyOpenList(deps = {}) {
     async run(queue, month, checkStartedAt) {
       log.step(`${month} 已自動鎖定，產出未結案清單`);
       try {
-        const result = await write(await fetchRequests(queue, UNLOCK.revision.openList.states), month, checkStartedAt);
+        const { states, testStates } = UNLOCK.revision.openList;
+        const result = await write(await fetchRequests(queue, [...states, ...testStates]), month, checkStartedAt);
         lastDoneMonth = month;
         reportOutcome(result);
       } catch (error) {

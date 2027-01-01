@@ -75,14 +75,14 @@ test('備註：鎖定後有確認到的留白，沒確認到的要寫明，不�
     openRequest({ lastCheckedAt: new Date(LOCKED_AT.getTime() - 60_000).toISOString() }),
     openRequest({ lastCheckedAt: '' }),
     openRequest({ state: 'missing', lastCheckedAt: '' }),
-    openRequest({ lookup: 'test', checkNote: '已改成測試案件，還沒結案' }),
+    openRequest({ lookup: 'failed', checkNote: '這次查詢出錯' }),
   ], LOCKED_AT);
   const notes = rows.map((row) => row.at(-1));
   assert.equal(notes[0], '');
   assert.match(notes[1], /鎖定後沒查成/);
   assert.match(notes[2], /還沒輪到確認/);
   assert.match(notes[3], /可能已刪除/);
-  assert.equal(notes[4], '已改成測試案件，還沒結案');
+  assert.equal(notes[4], '這次查詢出錯');
 });
 
 test('各分隊件數：件數多的在前，申請人去重', () => {
@@ -100,7 +100,7 @@ test('產檔：TEMSIS 是文字、兩個分頁都在；已有同名檔案時不�
   assert.equal(first.count, 1);
   const workbook = new ExcelJS.Workbook();
   await workbook.xlsx.readFile(first.filePath);
-  assert.deepEqual(workbook.worksheets.map((sheet) => sheet.name), ['未結案', '各分隊件數']);
+  assert.deepEqual(workbook.worksheets.map((sheet) => sheet.name), ['未結案', '測試案件', '各分隊件數']);
   assert.strictEqual(workbook.getWorksheet('未結案').getCell('B3').value, '2026121510100310380001');
   assert.equal(workbook.getWorksheet('未結案').getCell('D2').value, '申請人');
   assert.equal(workbook.getWorksheet('未結案').getCell('D3').value, '測試員甲');
@@ -112,10 +112,24 @@ test('產檔：TEMSIS 是文字、兩個分頁都在；已有同名檔案時不�
   assert.deepEqual(await fs.readFile(first.filePath), before, '使用者先下載的那份要原封不動');
 }));
 
-test('沒確認到的件數：查詢出錯、進不了案件的算，改成測試案件的不算', () => withTempDir(async (dir) => {
+test('測試案件放另一張，不算進未結案與各分隊件數', () => withTempDir(async (dir) => {
   const result = await writeOpenRevisionList([
     openRequest(),
-    openRequest({ lookup: 'test' }),
+    openRequest({ temsis: '2026121510100310380002', squad: '測試乙分隊', state: 'testCase' }),
+    openRequest({ state: 'testCase', requestedAt: new Date(2026, 10, 30).toISOString() }),
+  ], '2026-12', LOCKED_AT, { outputDir: dir });
+  assert.deepEqual([result.count, result.testCount, result.squadRows.length], [1, 1, 1]);
+  const workbook = new ExcelJS.Workbook();
+  await workbook.xlsx.readFile(result.filePath);
+  assert.equal(workbook.getWorksheet('未結案').rowCount, 3);
+  assert.equal(workbook.getWorksheet('測試案件').getCell('B3').value, '2026121510100310380002');
+  assert.match(workbook.getWorksheet('測試案件').getCell('H3').value, /目前是測試案件/);
+}));
+
+test('沒確認到的件數：查詢出錯、進不了案件的算，案件裡找到的不算', () => withTempDir(async (dir) => {
+  const result = await writeOpenRevisionList([
+    openRequest(),
+    openRequest({ lookup: 'case' }),
     openRequest({ lookup: 'failed' }),
     openRequest({ lookup: 'unknown' }),
   ], '2026-12', LOCKED_AT, { outputDir: dir });

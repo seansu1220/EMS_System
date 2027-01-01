@@ -5,7 +5,7 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { locateSheet, lookupNote, SheetNotFoundError } from './revisionLookup.mjs';
+import { isTestCase, locateSheet, lookupNote, SheetNotFoundError } from './revisionLookup.mjs';
 import { NOT_FOUND_MESSAGE_PREFIX } from './revisionTrack.mjs';
 
 const ENTRY = { temsis: '2026121510100310380001', version: 1, backupFile: 'x.pdf' };
@@ -39,7 +39,13 @@ test('改成測試案件的：勾「是否為測試資料」再查就找得到�
   const found = await locateSheet({}, ENTRY, deps);
   assert.deepEqual([found.lookup, found.status], ['test', '已填寫']);
   assert.deepEqual(deps.steps, ['一般', '測試']);
-  assert.match(lookupNote('test'), /測試案件/);
+});
+
+test('測試案件的認定：勾了才查到，或狀態帶「(測)」；一般案件不算', () => {
+  assert.equal(isTestCase('test', '已填寫'), true);
+  assert.equal(isTestCase('case', '已填寫(測)'), true);
+  assert.equal(isTestCase('case', '已結案（測）'), true);
+  assert.equal(isTestCase('normal', '已填寫'), false);
 });
 
 test('兩種都查不到才進案件裡找', async () => {

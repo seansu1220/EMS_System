@@ -47,7 +47,8 @@ import { extractLabeledCode, isSameCode, maskCode } from './sheetFields.mjs';
 /** 沒結案時清單上的備註（寫給催結案的人看；一般查得到的不必備註）。 */
 const LOOKUP_NOTES = {
   normal: null,
-  test: '已改成測試案件，還沒結案',
+  // 測試案件另外列一張，不在未結案清單上（見 `isTestCase`）。
+  test: null,
   case: '用 TEMSIS 查不到，但案件裡還有這張，還沒結案',
   gone: '不用催：一般案件、測試案件、案件裡面都查過，已經沒有這張紀錄表，應該是同仁刪掉了',
   empty: '案件裡一張紀錄表都沒有，應該已刪除，請到系統看一眼',
@@ -61,6 +62,17 @@ const LOOKUP_NOTES = {
  */
 export function lookupNote(lookup) {
   return LOOKUP_NOTES[lookup] ?? null;
+}
+
+/**
+ * 是不是已改成測試案件（純函式）：要勾「是否為測試資料」才查得到，或救護狀態帶「(測)」。
+ *
+ * @param {LookupResult} lookup
+ * @param {string} status
+ * @returns {boolean}
+ */
+export function isTestCase(lookup, status) {
+  return lookup === 'test' || status.replace(/（/g, '(').replace(/）/g, ')').includes(UNLOCK.revision.testStatusMarker);
 }
 
 /** 每一種方式都查過，還是沒有這張紀錄表。 */

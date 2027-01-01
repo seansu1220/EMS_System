@@ -11,7 +11,7 @@
 import { useMemo, useState } from 'react';
 import { UNLOCK_AUTO_LOCK } from '../config/constants';
 import { downloadOpenRevisionWorkbook } from '../services/openRevisionExport';
-import { countOpenBySquad, selectOpenRevisionCases } from '../lib/openRevisionLogic';
+import { countOpenBySquad, selectOpenRevisionCases, selectTestRevisionCases } from '../lib/openRevisionLogic';
 import { formatHourLabel } from '../lib/unlockLockLogic';
 import { formatMoment, previousMonthRange, validateDateRange } from '../lib/revisionCheckLogic';
 import type { DateRange } from '../types/revisionCheck';
@@ -36,6 +36,10 @@ export function OpenRevisionPanel({ requests }: { requests: UnlockRequest[] | nu
     () => (requests && !rangeError ? selectOpenRevisionCases(requests, range) : []),
     [requests, range, rangeError],
   );
+  const testCases = useMemo(
+    () => (requests && !rangeError ? selectTestRevisionCases(requests, range) : []),
+    [requests, range, rangeError],
+  );
   const squads = useMemo(() => countOpenBySquad(cases), [cases]);
   const checkedAt = latestCheckedAt(cases.map((item) => item.lastCheckedAt));
 
@@ -47,7 +51,7 @@ export function OpenRevisionPanel({ requests }: { requests: UnlockRequest[] | nu
     setBusy(true);
     setError(null);
     try {
-      await downloadOpenRevisionWorkbook(cases, range);
+      await downloadOpenRevisionWorkbook(cases, testCases, range);
     } catch (downloadError) {
       setError((downloadError as Error).message);
     } finally {
@@ -65,7 +69,7 @@ export function OpenRevisionPanel({ requests }: { requests: UnlockRequest[] | nu
         <p className="mt-1 text-xs text-slate-500">
           依申請時間挑出期間內申請、分隊還沒改完結案的案件，直接在這裡下載 Excel（編號、TEMSIS、分隊、申請人、申請時間、解鎖時間、申請事由、備註），
           用來催分隊結案。每一件只屬於它申請的那段期間：11 月申請的，到 12 月還沒結案，仍然在選 11 月時列出來。
-          清單不含病患資料，不必等救護科電腦。是否結案是救護科電腦最近一次確認的結果（每天一次）；
+          已改成測試案件的不算未結案，另外放在「測試案件」分頁。清單不含病患資料，不必等救護科電腦。是否結案是救護科電腦最近一次確認的結果（每天一次）；
           要最新的，先按上方「立即比對」，完成後再下載。
         </p>
         <p className="mt-1 text-xs text-slate-500">
@@ -106,6 +110,7 @@ export function OpenRevisionPanel({ requests }: { requests: UnlockRequest[] | nu
         {requests !== null && !rangeError && (cases.length === 0
           ? '這段期間沒有未結案的案件。'
           : `未結案 ${cases.length} 件：${squadText}。`)}
+        {testCases.length > 0 && `另有測試案件 ${testCases.length} 件。`}
         {requests !== null && !rangeError && checkedAt && `（最近確認 ${formatMoment(checkedAt)}）`}
       </p>
       <ErrorBanner message={error} />
