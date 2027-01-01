@@ -134,8 +134,8 @@ test('今天查過的不算到期（一次性工具不必為它登入）', () =>
 test('雲端版只有狀態與摘要，沒有本機檔名', () => {
   const cloud = toCloudRevision(makeEntry({ cloudItems: ['更正「姓名」'] }));
   assert.deepEqual(Object.keys(cloud).sort(), [
-    'backedUpAt', 'changeCount', 'comparedAt', 'items', 'lastCheckedAt', 'lastStatus', 'remark', 'reviewBatch', 'state',
-    'version',
+    'backedUpAt', 'changeCount', 'checkNote', 'comparedAt', 'items', 'lastCheckedAt', 'lastStatus', 'lookup', 'remark',
+    'reviewBatch', 'state', 'version',
   ]);
   assert.equal(cloud.reviewBatch, null, '還沒列進任何一批');
   assert.equal(JSON.stringify(cloud).includes('.pdf'), false);
@@ -238,4 +238,14 @@ test('一直查不到：連續夠多次、跨夠多天、同一輪有別件查�
   assert.deepEqual([legacy.notFoundCount, legacy.notFoundDays, legacy.missing], [8, ['2026-12-03'], false]);
   // 上一次是別種錯誤：從 1 開始算。
   assert.equal(planNotFound({ failCount: 5, lastError: '開到的紀錄表 TEMSIS 不一樣' }, day2, config, true).notFoundCount, 1);
+});
+
+test('以前標成「系統查不到」的：找法升版後重查一次，查過或又解鎖過的不再查', () => {
+  const now = new Date('2027-01-01T04:00:00Z');
+  const config = { ...CONFIG, maxWaitDays: null, lookupVersion: 2 };
+  const plan = (entries) => planRevisionWork({ formatVersion: 1, entries }, now, config).toCheck.length;
+  const missing = makeEntry({ state: 'missing' });
+  assert.equal(plan([missing]), 1);
+  assert.equal(plan([{ ...missing, lookupVersion: 2 }]), 0);
+  assert.equal(plan([missing, makeEntry({ version: 2, state: 'compared' })]), 0);
 });

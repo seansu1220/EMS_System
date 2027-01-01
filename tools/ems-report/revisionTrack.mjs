@@ -51,6 +51,9 @@ import { clampEndToQueryLimit, padRange } from './dateRange.mjs';
  * @property {string|null} [reviewBatch] 第一次列進哪一批第二階段報表（`{起日}至{迄日}`，v1.61.0）；還沒列過沒有這欄
  * @property {string|null} [reviewListedAt] 第一次列進那一批的時間（ISO）
  * @property {number} [notFoundCount] 連續幾次「以 TEMSIS 查不到案件」（v1.65.0；查到或別種失敗就歸零）
+ * @property {import('./revisionLookup.mjs').LookupResult} [lookup] 最近一次是怎麼找到（或為什麼找不到）的（v1.71.0）
+ * @property {string|null} [checkNote] 沒結案時清單上的備註（不含病患資料，v1.71.0）
+ * @property {number} [lookupVersion] 標成 `missing` 時用的是第幾版找法；沒有＝第 1 版，會用新方法重查一次
  * @property {string[]} [notFoundDays] 這一串「查不到」發生在哪幾天（本地 `YYYY-MM-DD`，不重複）
  */
 
@@ -302,6 +305,15 @@ export function pickStaleComparisons(tracker, ruleVersion) {
 }
 
 /**
+ * 以前用舊方法標成「系統查不到」的，要不要用新方法重查一次（v1.71.0：多了測試案件與進案件核對）。
+ * 之後又解鎖過（有更新的版本）的不必：那張已經另外在追。
+ */
+function needsNewLookup(tracker, entry, config) {
+  return (entry.lookupVersion ?? 1) < config.lookupVersion
+    && !tracker.entries.some((item) => item.temsis === entry.temsis && item.version > entry.version);
+}
+
+/**
  * 這一次要處理哪幾筆。
  *
  * @param {Tracker} tracker
@@ -321,6 +333,10 @@ export function planRevisionWork(tracker, now, config) {
         .filter((item) => item.temsis === entry.temsis && item.version > entry.version)
         .sort((left, right) => left.version - right.version)[0];
       if (next) toCompareOffline.push({ entry, next });
+      continue;
+    }
+    if (entry.state === 'missing' && needsNewLookup(tracker, entry, config)) {
+      toCheck.push(entry);
       continue;
     }
     if (entry.state !== 'waiting') continue;
@@ -381,7 +397,8 @@ export function describeCutoff(trackFrom) {
  *
  * @returns {{version: number, remark: string, state: RevisionState, backedUpAt: string,
  *   lastCheckedAt: string|null, lastStatus: string|null, comparedAt: string|null,
- *   changeCount: number|null, items: string[], reviewBatch: string|null}}
+ *   changeCount: number|null, items: string[], reviewBatch: string|null,
+ *   lookup: import('./revisionLookup.mjs').LookupResult|null, checkNote: string|null}}
  */
 export function toCloudRevision(entry) {
   return {
@@ -395,6 +412,8 @@ export function toCloudRevision(entry) {
     changeCount: entry.changeCount,
     items: entry.cloudItems,
     reviewBatch: entry.reviewBatch ?? null,
+    lookup: entry.lookup ?? null,
+    checkNote: entry.checkNote ?? null,
   };
 }
 

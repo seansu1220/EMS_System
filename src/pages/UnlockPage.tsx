@@ -82,7 +82,8 @@ function formatMoment(iso: string): string {
  */
 function RevisionNote({ revision }: { revision: UnlockRequestRevision }) {
   // 等結案中、而且確認過了：直接講「案件未結案」，比「等結案後比對」更清楚現在卡在哪。
-  const checkedNotClosed = revision.state === 'waiting' && revision.lastCheckedAt !== null;
+  // 有確認過但沒看到救護狀態＝這次沒查到，不能寫成「未結案」，改顯示下面的說明。
+  const checkedNotClosed = revision.state === 'waiting' && revision.lastCheckedAt !== null && revision.lastStatus !== null;
   const status = checkedNotClosed
     ? UNLOCK_REVISION_NOT_CLOSED
     : UNLOCK_REVISION_LABELS[revision.state] ?? { label: revision.state, tone: 'slate' as const };
@@ -105,6 +106,9 @@ function RevisionNote({ revision }: { revision: UnlockRequestRevision }) {
           {formatMoment(revision.lastCheckedAt ?? '')} 確認
           {revision.lastStatus ? `，救護狀態「${revision.lastStatus}」` : ''}；結案後會自動比對
         </div>
+      )}
+      {revision.checkNote && revision.state !== 'compared' && revision.state !== 'superseded' && (
+        <div className="mt-1 text-amber-700">{revision.checkNote}</div>
       )}
       {revision.state === 'compared' && (
         <div className="mt-1 text-slate-400">

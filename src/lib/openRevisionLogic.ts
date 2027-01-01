@@ -18,9 +18,10 @@ import { toDateKey } from './revisionCheckLogic';
 
 /**
  * Excel 的欄位（順序即輸出順序）：使用者 2026-12-02 給的格式（編號、TEMSIS、分隊、解鎖時間、申請事由、備註），
- * 期間改依申請時間後在解鎖時間前面加「申請時間」，一眼對得上選的期間。
+ * 期間改依申請時間後在解鎖時間前面加「申請時間」，一眼對得上選的期間；
+ * v1.51 分隊後面加「申請人」（使用者 2027-01-01：第一張表就要看得到誰申請）。
  */
-export const OPEN_REVISION_COLUMNS: readonly string[] = ['編號', 'TEMSIS', '分隊', '申請時間', '解鎖時間', '申請事由', '備註'];
+export const OPEN_REVISION_COLUMNS: readonly string[] = ['編號', 'TEMSIS', '分隊', '申請人', '申請時間', '解鎖時間', '申請事由', '備註'];
 
 /** 算未結案的追蹤狀態。 */
 const OPEN_STATES: readonly OpenRevisionCase['state'][] = ['waiting', 'expired', 'gaveUp', 'missing'];
@@ -54,9 +55,11 @@ export function selectOpenRevisionCases(requests: readonly UnlockRequest[], rang
     cases.push({
       temsis: request.temsis,
       squad: request.result?.squad ?? '',
+      applicant: request.applicantName || request.requestedByName,
       requestedAt: request.requestedAt,
       unlockedAt: revision.backedUpAt,
       lastCheckedAt: revision.lastCheckedAt ?? '',
+      checkNote: revision.checkNote ?? '',
       reason: request.reason,
       state: revision.state,
     });
@@ -74,10 +77,11 @@ export function formatDateTime(iso: string): string {
 
 /** 備註欄（與救護科電腦的說法一致）。 */
 export function openRevisionNote(item: OpenRevisionCase): string {
+  if (item.checkNote) return item.checkNote;
   if (item.state === 'expired') return '解鎖太久沒結案，已停止追蹤';
   if (item.state === 'gaveUp') return '比對一直失敗，請到系統核對';
   if (item.state === 'missing') return '系統查不到這張紀錄表（可能已刪除），請到系統確認';
-  return item.lastCheckedAt ? '' : '還沒確認過結案狀態';
+  return item.lastCheckedAt ? '' : '剛解鎖，還沒輪到確認，請到系統看有沒有結案';
 }
 
 /** Excel 第 1 列的大標。 */
@@ -93,8 +97,8 @@ function caseNumber(index: number, total: number): string {
 /** Excel 的資料列（不含欄名），欄位順序同 `OPEN_REVISION_COLUMNS`。 */
 export function buildOpenRevisionRows(cases: readonly OpenRevisionCase[]): string[][] {
   return cases.map((item, index) => [
-    caseNumber(index, cases.length), item.temsis, item.squad, formatDateTime(item.requestedAt), formatDateTime(item.unlockedAt),
-    item.reason, openRevisionNote(item),
+    caseNumber(index, cases.length), item.temsis, item.squad, item.applicant, formatDateTime(item.requestedAt),
+    formatDateTime(item.unlockedAt), item.reason, openRevisionNote(item),
   ]);
 }
 

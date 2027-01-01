@@ -63,7 +63,7 @@ export function OpenRevisionPanel({ requests }: { requests: UnlockRequest[] | nu
       <div>
         <h2 className="text-base font-semibold text-slate-800">下載未結案清單</h2>
         <p className="mt-1 text-xs text-slate-500">
-          依申請時間挑出期間內申請、分隊還沒改完結案的案件，直接在這裡下載 Excel（編號、TEMSIS、分隊、申請時間、解鎖時間、申請事由、備註），
+          依申請時間挑出期間內申請、分隊還沒改完結案的案件，直接在這裡下載 Excel（編號、TEMSIS、分隊、申請人、申請時間、解鎖時間、申請事由、備註），
           用來催分隊結案。每一件只屬於它申請的那段期間：11 月申請的，到 12 月還沒結案，仍然在選 11 月時列出來。
           清單不含病患資料，不必等救護科電腦。是否結案是救護科電腦最近一次確認的結果（每天一次）；
           要最新的，先按上方「立即比對」，完成後再下載。

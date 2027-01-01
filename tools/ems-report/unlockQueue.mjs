@@ -719,6 +719,8 @@ export async function fetchOpenRevisionRequests(session, states) {
         requestedAt: toIso(stored.requestedAt),
         unlockedAt: toIso(stored.revision?.backedUpAt),
         lastCheckedAt: toIso(stored.revision?.lastCheckedAt),
+        lookup: String(stored.revision?.lookup ?? ''),
+        checkNote: String(stored.revision?.checkNote ?? ''),
         state: String(stored.revision?.state ?? ''),
       };
     });

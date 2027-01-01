@@ -75,12 +75,14 @@ test('備註：鎖定後有確認到的留白，沒確認到的要寫明，不�
     openRequest({ lastCheckedAt: new Date(LOCKED_AT.getTime() - 60_000).toISOString() }),
     openRequest({ lastCheckedAt: '' }),
     openRequest({ state: 'missing', lastCheckedAt: '' }),
+    openRequest({ lookup: 'test', checkNote: '已改成測試案件，還沒結案' }),
   ], LOCKED_AT);
   const notes = rows.map((row) => row.at(-1));
   assert.equal(notes[0], '');
-  assert.match(notes[1], /鎖定後這次沒確認到/);
-  assert.equal(notes[2], '還沒確認過結案狀態');
+  assert.match(notes[1], /鎖定後沒查成/);
+  assert.match(notes[2], /還沒輪到確認/);
   assert.match(notes[3], /可能已刪除/);
+  assert.equal(notes[4], '已改成測試案件，還沒結案');
 });
 
 test('各分隊件數：件數多的在前，申請人去重', () => {
@@ -100,12 +102,24 @@ test('產檔：TEMSIS 是文字、兩個分頁都在；已有同名檔案時不�
   await workbook.xlsx.readFile(first.filePath);
   assert.deepEqual(workbook.worksheets.map((sheet) => sheet.name), ['未結案', '各分隊件數']);
   assert.strictEqual(workbook.getWorksheet('未結案').getCell('B3').value, '2026121510100310380001');
+  assert.equal(workbook.getWorksheet('未結案').getCell('D2').value, '申請人');
+  assert.equal(workbook.getWorksheet('未結案').getCell('D3').value, '測試員甲');
 
   const before = await fs.readFile(first.filePath);
   const second = await writeOpenRevisionList([], '2026-12', LOCKED_AT, { outputDir: dir });
   assert.notEqual(second.filePath, first.filePath);
   assert.equal(second.count, 0);
   assert.deepEqual(await fs.readFile(first.filePath), before, '使用者先下載的那份要原封不動');
+}));
+
+test('沒確認到的件數：查詢出錯、進不了案件的算，改成測試案件的不算', () => withTempDir(async (dir) => {
+  const result = await writeOpenRevisionList([
+    openRequest(),
+    openRequest({ lookup: 'test' }),
+    openRequest({ lookup: 'failed' }),
+    openRequest({ lookup: 'unknown' }),
+  ], '2026-12', LOCKED_AT, { outputDir: dir });
+  assert.equal(result.unconfirmed, 2);
 }));
 
 test('一個月只產一次，重開監看也不重產', () => withTempDir(async (dir) => {

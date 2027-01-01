@@ -30,11 +30,13 @@ import { autoLockedThroughMonth, fetchOpenRevisionRequests } from './unlockQueue
  * @property {string} requestedAt 申請時間（ISO）
  * @property {string} unlockedAt 解鎖時間（ISO）
  * @property {string} lastCheckedAt 最近一次確認結案狀態的時間（ISO）；沒確認過為空字串
+ * @property {string} lookup 最近一次怎麼找到、或為什麼找不到（`revisionLookup.LookupResult`）；舊資料為空字串
+ * @property {string} checkNote 確認結案時寫下的備註；沒有為空字串
  * @property {string} state `waiting`／`expired`／`gaveUp`／`missing`
  */
 
 /** 欄位（順序即輸出順序）：與網頁 `OPEN_REVISION_COLUMNS` 相同。 */
-export const OPEN_LIST_COLUMNS = ['編號', 'TEMSIS', '分隊', '申請時間', '解鎖時間', '申請事由', '備註'];
+export const OPEN_LIST_COLUMNS = ['編號', 'TEMSIS', '分隊', '申請人', '申請時間', '解鎖時間', '申請事由', '備註'];
 const SQUAD_COLUMNS = ['分隊', '未結案件數', '申請人'];
 const UNKNOWN_SQUAD = '分隊不明';
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -91,20 +93,24 @@ export function selectOpenListCases(requests, range) {
     .sort((left, right) => Date.parse(left.requestedAt) - Date.parse(right.requestedAt));
 }
 
+/** 查了但不知道結案了沒的幾種結果。 */
+const UNCONFIRMED_LOOKUPS = ['empty', 'unknown', 'failed'];
+
 /** 還在等結案、但鎖定後這一輪沒有確認成功（查詢失敗等）：可能其實已經結案，不能當成確定沒結案。 */
 function isUnconfirmed(item, checkStartedAt) {
   return item.state === 'waiting'
-    && (!item.lastCheckedAt || Date.parse(item.lastCheckedAt) < checkStartedAt.getTime());
+    && (UNCONFIRMED_LOOKUPS.includes(item.lookup) || !item.lastCheckedAt || Date.parse(item.lastCheckedAt) < checkStartedAt.getTime());
 }
 
-/** 備註欄（前三種說法同網頁 `openRevisionNote`）。 */
+/** 備註欄（除了最後一種，說法同網頁 `openRevisionNote`）。 */
 function describeNote(item, checkStartedAt) {
+  if (item.checkNote) return item.checkNote;
   if (item.state === 'expired') return '解鎖太久沒結案，已停止追蹤';
   if (item.state === 'gaveUp') return '比對一直失敗，請到系統核對';
   if (item.state === 'missing') return '系統查不到這張紀錄表（可能已刪除），請到系統確認';
-  if (!item.lastCheckedAt) return '還沒確認過結案狀態';
+  if (!item.lastCheckedAt) return '剛解鎖，還沒輪到確認，請到系統看有沒有結案';
   if (!isUnconfirmed(item, checkStartedAt)) return '';
-  return `鎖定後這次沒確認到（最後確認 ${formatDateTime(item.lastCheckedAt)}），請到系統核對`;
+  return `鎖定後沒查成（上次查是 ${formatDateTime(item.lastCheckedAt)}），請到系統看有沒有結案`;
 }
 
 /**
@@ -117,7 +123,7 @@ function describeNote(item, checkStartedAt) {
 export function buildOpenListRows(cases, checkStartedAt) {
   const width = Math.max(2, String(cases.length).length);
   return cases.map((item, index) => [
-    String(index + 1).padStart(width, '0'), item.temsis, item.squad, formatDateTime(item.requestedAt),
+    String(index + 1).padStart(width, '0'), item.temsis, item.squad, item.applicant, formatDateTime(item.requestedAt),
     formatDateTime(item.unlockedAt), item.reason, describeNote(item, checkStartedAt),
   ]);
 }

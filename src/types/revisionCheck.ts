@@ -53,12 +53,16 @@ export interface OpenRevisionCase {
   temsis: string;
   /** 派遣分隊；讀不到為空字串。 */
   squad: string;
+  /** 申請人姓名；以前的工單沒填時為送單帳號名稱。 */
+  applicant: string;
   /** 申請解鎖的時間（工單 `requestedAt`），ISO 字串；期間依它判斷。 */
   requestedAt: string;
   /** 解鎖（＝解鎖前備份）時間，ISO 字串。 */
   unlockedAt: string;
   /** 救護科電腦最近一次確認結案狀態的時間；還沒確認過為空字串。 */
   lastCheckedAt: string;
+  /** 救護科電腦確認時寫下的說明；沒有為空字串。 */
+  checkNote: string;
   reason: string;
   /**
    * 追蹤狀態：`waiting` 等結案；`expired`、`gaveUp` 目前不會出現（見 TOOLS_SPEC 2.13），出現時照樣列出；

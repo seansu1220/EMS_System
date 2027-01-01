@@ -107,6 +107,11 @@ export interface UnlockRequestRevision {
    * 列過的下一批不會再出現（使用者 2026-12-02 指定：避免重複要求分隊附佐證）。
    */
   reviewBatch: string | null;
+  /**
+   * 沒結案時的說明（v1.51.0，本機工具 v1.71.0）：已改成測試案件、案件裡已經沒有這張、這次查詢出錯…。
+   * 一般查得到的沒有說明，為 null。不含病患資料。
+   */
+  checkNote: string | null;
 }
 
 /** 解鎖工單。 */

@@ -138,6 +138,8 @@ export const SITE = {
     prehospitalAlert: '#_selPreHOSPWarning',
     /** 分隊。 */
     squad: '#_selDeptnoCar',
+    /** 「是否為測試資料」勾選格：改成測試案件的紀錄表，勾了才查得到（使用者 2027-01-01）。 */
+    testData: '#_chkIS_TEST',
     /**
      * 受傷機轉「因交通事故」的勾選欄**候選**。
      *
@@ -835,6 +837,13 @@ export const UNLOCK = {
   revision: {
     /** 查詢結果裡判斷結案與否的欄位。 */
     statusColumns: ['救護狀態'],
+    /** 案件內部那張表格裡的同一欄（TEMSIS 查不到、改進案件核對時用，見 `revisionLookup.mjs`）。 */
+    caseStatusColumns: ['救護表狀態'],
+    /**
+     * **找紀錄表的方法版本**（v1.71.0）：方法變多時加一，以前標成「系統查不到」的會用新方法重查一次。
+     * 第 2 版：加上測試案件、進案件核對（第 1 版只用 TEMSIS 查一般案件）。
+     */
+    lookupVersion: 2,
     /** 「已結案」的寫法（比對前去空白；開頭相符即算，`已結案(測)` 也算）。 */
     closedStatus: '已結案',
     /**
